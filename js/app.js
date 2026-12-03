@@ -316,6 +316,25 @@ const OfflineAuth = {
 };
 
 function toast(message){ $('#toast').textContent=message; $('#toast').hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('#toast').hidden=true,5000); }
+function setBuffering(active, text = 'Sedang memproses data, mohon tunggu…') {
+  let box = document.getElementById('haura-buffering-bar');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'haura-buffering-bar';
+    box.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(8,39,64,0.45);backdrop-filter:blur(2px);display:none;align-items:center;justify-content:center;padding:16px';
+    box.innerHTML = `<div style="background:#fff;color:#082740;padding:18px 24px;border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.22);display:flex;align-items:center;gap:14px;max-width:420px;width:100%;border-left:5px solid #087b4b">
+      <div style="width:26px;height:26px;border:3.5px solid #cbd5e1;border-top-color:#087b4b;border-radius:50%;animation:hauraSpin .8s linear infinite;flex-shrink:0"></div>
+      <div><b style="display:block;font-size:14px">Memproses...</b><span id="haura-buffering-text" style="font-size:13px;color:#475569"></span></div>
+    </div>`;
+    const st = document.createElement('style');
+    st.textContent = '@keyframes hauraSpin{to{transform:rotate(360deg)}}';
+    document.head.appendChild(st);
+    document.body.appendChild(box);
+  }
+  const label = document.getElementById('haura-buffering-text');
+  if (label) label.textContent = text;
+  box.style.display = active ? 'flex' : 'none';
+}
 function fail(error){ console.error(error); toast(B?.errorMessage(error)||error.message||'Terjadi kesalahan.'); }
 function modal(title,body){ $('#modal-title').textContent=title; $('#modal-body').innerHTML=body; if(!$('#modal').open) $('#modal').showModal(); hydrate(); }
 function close(){ $('#modal').close(); $('#modal-body').innerHTML=''; }
@@ -965,8 +984,8 @@ function navRender(){
   `;
 }
 
-const memberTabs=[['catalog','Program'],['evaluations','Evaluasi'],['modules','Buku Digital'],['ukom','Bimbingan UKOM'],['pmk','Praktik Mandiri (PMK)'],['baju','PO Baju Kesehatan'],['certificates','Sertifikat'],['chat','Diskusi & Alkes']];
-const adminTabs=[['finance','Keuangan'],['evaluations-admin','Evaluasi Digital'],['validation','Peserta & Angkatan'],['cms','CMS, Banner & Amal'],['modules-admin','Buku & Fisik'],['ukom-admin','Bimbingan UKOM'],['pmk-admin','Bimbingan PMK'],['baju-admin','PO Baju Kesehatan'],['cert-admin','Sertifikat & Cetak'],['chat-admin','Diskusi SBAR']];
+const memberTabs=[['catalog','Program'],['evaluations','Evaluasi'],['modules','Buku Digital'],['ukom','Bimbingan UKOM'],['pmk','Praktik Mandiri (PMK)'],['baju','PO Baju Kesehatan'],['alkes','Order Alkes & BMHP'],['certificates','Sertifikat'],['chat','Diskusi & Bimbingan']];
+const adminTabs=[['finance','Keuangan'],['evaluations-admin','Evaluasi Digital'],['validation','Peserta & Angkatan'],['cms','CMS, Banner & Amal'],['modules-admin','Buku & Fisik'],['ukom-admin','Bimbingan UKOM'],['pmk-admin','Bimbingan PMK'],['baju-admin','PO Baju Kesehatan'],['alkes-admin','Katalog & Order Alkes'],['cert-admin','Sertifikat & Cetak'],['chat-admin','Diskusi SBAR']];
 
 function tabsRender(force=false){
   const offline = isOffline();
@@ -1054,12 +1073,14 @@ function renderTab(fresh=false){
   if(tab==='ukom')renderMemberUKOM(fresh);
   if(tab==='pmk')renderMemberPMK(fresh);
   if(tab==='baju')renderMemberBaju(fresh);
+  if(tab==='alkes')renderMemberAlkes(fresh);
   if(tab==='certificates')renderMemberCertificates(fresh);
   if(tab==='cms'&&fresh)renderCMS();
   if(tab==='modules-admin'&&fresh)renderModuleAdmin();
   if(tab==='ukom-admin')renderUKOMAdmin(fresh);
   if(tab==='pmk-admin')renderPMKAdmin(fresh);
   if(tab==='baju-admin')renderBajuAdmin(fresh);
+  if(tab==='alkes-admin')renderAlkesAdmin(fresh);
   if(tab==='cert-admin'&&fresh)renderCertificateEditor();
   if(tab==='chat')renderMemberChatAndAlkes(fresh);
   if(tab==='chat-admin')renderAdminChat(fresh);
@@ -1086,10 +1107,11 @@ function refreshSection(force=false){
     return;
   }
   if(admin) tabsRender(force);
-  if(['catalog','evaluations','finance','validation','modules','ukom','pmk','baju','certificates','chat'].includes(tab)) renderTab(force);
+  if(['catalog','evaluations','finance','validation','modules','ukom','pmk','baju','alkes','certificates','chat'].includes(tab)) renderTab(force);
   if(tab==='ukom-admin') renderUKOMAdmin(force);
   if(tab==='pmk-admin') renderPMKAdmin(force);
   if(tab==='baju-admin') renderBajuAdmin(force);
+  if(tab==='alkes-admin') renderAlkesAdmin(force);
   if(tab==='chat-admin') renderChatUsers(force);
 }
 
@@ -1863,6 +1885,10 @@ function renderMemberModules(force=false){
           ? `<button class="button green" data-action="read-ebook" data-id="${esc(b.id)}" ${canOpenOffline?'':'disabled'}>${canOpenOffline?'Baca Buku Digital (Layar Penuh)':'Belum Diunduh (Perlu Internet)'}</button>`
           : (!offline && safeURL(b.url)?`<a class="button" href="${esc(safeURL(b.url))}" target="_blank" rel="noopener noreferrer">Buka Materi ↗</a>`:'<span class="muted" style="font-size:13px">Tautan eksternal memerlukan internet.</span>')
         }
+        ${!offline && b.kind==='html' && b.htmlPath
+          ? `<button type="button" class="button small ${isCached?'ghost':'outline'}" style="${isCached?'border:1px solid #087b4b;color:#087b4b':'background:#082740;color:#fff'}" data-action="download-ebook-offline" data-id="${esc(b.id)}">${isCached?'↻ Perbarui Offline':'↓ Unduh Offline'}</button>`
+          : ''
+        }
         ${hasPhysical
           ? `<button class="button gold" data-action="order-physical-book" data-id="${esc(b.id)}">Pesan Buku Fisik</button>`
           : ''
@@ -1892,7 +1918,13 @@ function renderMemberModules(force=false){
   `).join('') : empty('Belum ada pesanan buku fisik.');
 
   root.innerHTML=`
-    <h2>Buku Digital & Pemesanan Buku Fisik</h2>
+    <div class="row spread" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">
+      <h2 style="margin:0">Buku Digital & Pemesanan Buku Fisik</h2>
+      ${!offline && state.ebooks.some(b=>b.kind==='html'&&b.htmlPath)
+        ? `<button type="button" class="button small green" data-action="download-all-ebooks-offline">↓ Unduh Semua Buku untuk Offline</button>`
+        : ''
+      }
+    </div>
     <div class="cards" style="margin-bottom:22px">${html}</div>
     <h3 class="section-title">Riwayat Pesanan Buku Fisik Saya</h3>
     ${ordersHtml}
@@ -1950,19 +1982,19 @@ function openDistributeEbookModal(ebookId){
   adminOnly();
   const book=state.ebooks.find(x=>x.id===ebookId);
   if(!book)throw new Error('Data buku digital tidak ditemukan.');
-  const batches=[...new Set(state.users.map(u=>u.batch).filter(Boolean))];
+  const batches=[...new Set(state.users.map(u=>String(u.batch||'').trim()).filter(Boolean))];
   const approvedUsers=state.users.filter(u=>u.status==='approved');
 
   modal(`Distribusi Buku: ${esc(book.title)}`,`
     <p style="font-size:13px;color:#475569;margin-top:0">
-      Membagikan file/tautan buku yang sudah terunggah ke banyak target sekaligus <b>tanpa unggah ulang</b>. Penerima yang sudah memiliki buku ini akan dilewati otomatis.
+      Membagikan buku digital ke banyak peserta sekaligus <b>tanpa unggah ulang</b>.
     </p>
     <form data-form="distribute-ebook">
       <input type="hidden" name="ebookId" value="${esc(book.id)}">
       <div class="field">
         <label for="dist-target-type">Target Distribusi</label>
         <select id="dist-target-type" name="targetType" required>
-          <option value="all">Semua Peserta Aktif</option>
+          <option value="all">Semua Peserta Aktif (${approvedUsers.length} Orang)</option>
           <option value="batch">Berdasarkan Angkatan / Kelas</option>
           <option value="program">Berdasarkan Program Pelatihan / UKOM / PMK</option>
           <option value="users">Pilih Per Orang (Multi-Peserta)</option>
@@ -1973,7 +2005,10 @@ function openDistributeEbookModal(ebookId){
         <label for="dist-batch">Pilih Angkatan / Kelas</label>
         <select id="dist-batch" name="batch">
           <option value="">— Pilih Angkatan —</option>
-          ${batches.map(b=>`<option value="${esc(b)}">${esc(b)}</option>`).join('')}
+          ${batches.map(b=>{
+            const cnt=approvedUsers.filter(u=>String(u.batch||'').trim().toLowerCase()===b.toLowerCase()).length;
+            return `<option value="${esc(b)}">${esc(b)} (${cnt} Peserta Aktif)</option>`;
+          }).join('')}
         </select>
       </div>
 
@@ -2534,6 +2569,127 @@ function renderBajuAdmin(force=false){
   `;
 }
 
+function renderMemberAlkes(force=false){
+  const alkesList=state.alkes.filter(a=>!a.kind||a.kind==='alkes');
+  const myAlkesOrders=state.alkesOrders.filter(o=>!(o.items||[]).some(i=>String(i.name||'').startsWith('[PO Baju]')||String(i.name||'').startsWith('[Buku Fisik]')));
+  if(!shouldRender('alkes-tab', {alkesList, alkesCart, myAlkesOrders}, force)) return;
+
+  const itemsHtml=alkesList.length ? alkesList.map(item=>{
+    const qty=Number(alkesCart[item.id]||0);
+    return `<article class="card" style="display:flex;flex-direction:column;justify-content:space-between">
+      <div>
+        ${item.imagePath?`<img src="./assets/logo.png" data-file="${esc(item.imagePath)}" alt="${esc(item.name)}" style="width:100%;height:150px;object-fit:cover;border-radius:8px;margin-bottom:8px">`:''}
+        <b style="font-size:15px">${esc(item.name)}</b>
+        <p style="font-size:13px;margin:4px 0">${esc(item.description||'')}</p>
+      </div>
+      <div>
+        <p style="color:#087b4b;font-weight:700;margin:6px 0">${money(item.price)} <small class="muted">/ ${esc(item.unit||'Set')}</small></p>
+        <div class="row" style="gap:8px;align-items:center;margin-top:8px">
+          <button type="button" class="button small" data-action="alkes-qty" data-id="${esc(item.id)}" data-delta="-1">−</button>
+          <b style="min-width:24px;text-align:center">${qty}</b>
+          <button type="button" class="button small green" data-action="alkes-qty" data-id="${esc(item.id)}" data-delta="1">+</button>
+        </div>
+      </div>
+    </article>`;
+  }).join('') : empty('Belum ada katalog Alkes / BMHP yang tersedia.');
+
+  let total=0;
+  const selectedLines=[];
+  for(const item of alkesList){
+    const q=Number(alkesCart[item.id]||0);
+    if(q>0){
+      const sub=Number(item.price)*q;
+      total+=sub;
+      selectedLines.push(`• ${esc(item.name)} (${q} ${esc(item.unit||'Set')}) = <b>${money(sub)}</b>`);
+    }
+  }
+
+  const myOrdersHtml=myAlkesOrders.length ? myAlkesOrders.map(o=>`
+    <div style="padding:12px;border:1px solid #e2e8f0;border-radius:10px;margin-top:8px;background:#f8fafc">
+      <div class="row spread"><b>Total: ${money(o.totalAmount)}</b><span class="status ${o.status==='confirmed'?'approved':o.status==='rejected'?'rejected':'pending'}">${o.status==='confirmed'?'Dikonfirmasi / Diproses':o.status==='rejected'?'Ditolak':'Menunggu Verifikasi'}</span></div>
+      <div style="font-size:13px;margin-top:4px">${(o.items||[]).map(i=>`${esc(i.name)} (${i.qty}x)`).join(', ')}</div>
+      <div style="font-size:12.5px;color:#475569;margin-top:2px">${esc(o.shippingNote||'')}</div>
+      ${o.note?`<small style="color:#087b4b">Catatan / Resi Admin: ${esc(o.note)}</small>`:''}
+    </div>
+  `).join('') : empty('Belum ada riwayat pesanan Alkes & BMHP.');
+
+  $('#portal-content').innerHTML=`
+    <h2>Katalog & Pemesanan Alkes, Infus & BMHP</h2>
+    <p class="muted">Pesan perlengkapan praktik, set infus, instrumen bedah minor, dan bahan habis pakai (BMHP) untuk kebutuhan bimbingan lanjutan maupun praktik mandiri.</p>
+    <div class="cards" style="margin-bottom:20px">${itemsHtml}</div>
+    ${total>0 ? `
+      <div class="card" style="border-left:4px solid #087b4b;margin-bottom:20px;background:#f0fdf4">
+        <h3 style="margin-top:0">Checkout Pesanan Alkes & BMHP</h3>
+        <div style="font-size:14px;margin-bottom:8px">${selectedLines.join('<br>')}</div>
+        <p style="font-size:16px">Total Pembayaran: <b style="color:#087b4b">${money(total)}</b></p>
+        ${paymentInstructionBox()}
+        <form data-form="order-alkes">
+          ${area('Alamat Pengiriman / Jadwal Bimbingan & No. WhatsApp','shippingNote',profile?.address||'','required maxlength="500" placeholder="Isi alamat lengkap atau keterangan pengambilan saat jadwal bimbingan lanjutan"')}
+          ${field('Bukti Pembayaran QRIS / Transfer','proof','file','','required accept="image/jpeg,image/png,image/webp"')}
+          ${submit('Kirim Pesanan Alkes Sekarang','green')}
+        </form>
+      </div>
+    ` : ''}
+    <h3 class="section-title">Riwayat Pesanan Alkes Saya</h3>
+    ${myOrdersHtml}
+  `;
+}
+
+function renderAlkesAdmin(force=false){
+  const regularAlkes=state.alkes.filter(a=>!a.kind||a.kind==='alkes');
+  const alkesOnlyOrders=state.alkesOrders.filter(o=>!(o.items||[]).some(i=>String(i.name||'').startsWith('[PO Baju]')||String(i.name||'').startsWith('[Buku Fisik]')));
+  if(!shouldRender('alkes-admin', {regularAlkes, alkesOnlyOrders, users: state.users.map(u=>[u.id,u.name,u.fullTitleName])}, force)) return;
+
+  $('#portal-content').innerHTML=`
+    <h2>Kelola Katalog & Pesanan Alkes / BMHP</h2>
+    <div class="card" style="margin-bottom:18px;border-left:4px solid #087b4b">
+      <h3 style="margin-top:0">+ Tambah Item Alkes / Set Infus / BMHP</h3>
+      <form data-form="add-alkes">
+        <div class="grid">
+          ${field('Nama Alkes / Infus Set / BMHP','name','text','','required maxlength="180" placeholder="Contoh: Set Infus Lengkap / Minor Surgery Set"')}
+          ${field('Satuan (Set / Box / Pcs / Paket)','unit','text','Set','required maxlength="60"')}
+        </div>
+        ${field('Harga Satuan (Rp)','price','number','','required min="500" step="500"')}
+        ${area('Spesifikasi & Kelengkapan Isi','description','','maxlength="1000" placeholder="Rincian isi paket/alat yang diterima peserta"')}
+        ${field('Foto Produk Alkes (JPG/PNG/WebP)','alkesImg','file','','accept="image/jpeg,image/png,image/webp"')}
+        ${submit('Simpan ke Katalog Alkes','green')}
+      </form>
+    </div>
+
+    <h3 class="section-title">Katalog Alkes Aktif (${regularAlkes.length})</h3>
+    <div class="cards" style="margin-bottom:22px">${regularAlkes.map(a=>`
+      <article class="card">
+        ${a.imagePath?`<img src="./assets/logo.png" data-file="${esc(a.imagePath)}" alt="${esc(a.name)}" style="width:100%;height:140px;object-fit:cover;border-radius:8px;margin-bottom:8px">`:''}
+        <b>${esc(a.name)}</b>
+        <p style="font-size:13px;margin:4px 0">${esc(a.description||'')}</p>
+        <p style="color:#087b4b;font-weight:700">${money(a.price)} / ${esc(a.unit||'Set')}</p>
+        <div class="row" style="gap:6px">
+          <button type="button" class="button small" data-action="edit-alkes" data-id="${esc(a.id)}">Edit</button>
+          <button type="button" class="button small danger" data-action="archive-alkes" data-id="${esc(a.id)}">Hapus / Arsip</button>
+        </div>
+      </article>
+    `).join('')||empty('Belum ada katalog Alkes.')}</div>
+
+    <h3 class="section-title">Pesanan Alkes Masuk (${alkesOnlyOrders.length})</h3>
+    <div class="stack">${alkesOnlyOrders.map(ord=>{
+      const u=state.users.find(x=>x.id===ord.userId);
+      return `<article class="card" style="border-left:4px solid ${ord.status==='confirmed'?'#087b4b':'#d97706'}">
+        <div class="row spread" style="flex-wrap:wrap;gap:6px">
+          <div>
+            <b>${esc(u?.fullTitleName||u?.name||ord.userId)}</b> · <b style="color:#087b4b">${money(ord.totalAmount)}</b><br>
+            <small>${(ord.items||[]).map(i=>`${esc(i.name)} (${i.qty}x)`).join(', ')}</small><br>
+            <small class="muted">Keterangan / Alamat: ${esc(ord.shippingNote||'-')}</small>
+          </div>
+          <div class="row" style="gap:6px">
+            <span class="status ${ord.status==='confirmed'?'approved':ord.status==='rejected'?'rejected':'pending'}">${ord.status==='confirmed'?'Terkonfirmasi':ord.status==='rejected'?'Ditolak':'Pending'}</span>
+            <button class="button small" data-action="review-alkes-order" data-id="${esc(ord.id)}">Periksa & Konfirmasi</button>
+          </div>
+        </div>
+      </article>`;
+    }).join('')||empty('Belum ada pesanan Alkes.')}</div>
+  `;
+}
+
 /* ============================================================================
 5. SERTIFIKAT PESERTA, KONFIGURASI TTD/PREDIKAT & GENERATOR CETAK MASSAL
    ============================================================================ */
@@ -2662,6 +2818,17 @@ function renderCertificateEditor(){
         </div>
         ${field('NIP / NIRA / No. Induk Penandatangan','signerIdNumber','text',cfg.signerIdNumber||'','maxlength="100"')}
         <div class="grid">
+          ${field('Nama Penandatangan Kiri Tersimpan','leftSignerName','text',cfg.leftSignerName||'','maxlength="160" placeholder="Opsional — mis. Ketua Panitia / Pemateri"')}
+          ${field('Jabatan Penandatangan Kiri Tersimpan','leftSignerTitle','text',cfg.leftSignerTitle||'','maxlength="160"')}
+        </div>
+        <div class="field">
+          <label for="cfg-left-sign-file">Upload Gambar Tanda Tangan (TTD) Kiri Tersimpan</label>
+          <input id="cfg-left-sign-file" name="leftSignatureFile" type="file" accept="image/jpeg,image/png,image/webp">
+          <div class="sign-preview-box" style="margin-top:6px">
+            ${cfg.leftSignaturePath?`<img src="./assets/logo.png" data-file="${esc(cfg.leftSignaturePath)}" alt="TTD Kiri">`:'<span class="muted">Belum ada TTD kiri tersimpan</span>'}
+          </div>
+        </div>
+        <div class="grid">
           <div class="field">
             <label for="cfg-sign-file">Upload Gambar Tanda Tangan (TTD) Tersimpan</label>
             <input id="cfg-sign-file" name="signatureFile" type="file" accept="image/jpeg,image/png,image/webp">
@@ -2717,9 +2884,10 @@ function renderCertificateEditor(){
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:end">
         <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-prog">Filter Program</label><select id="cert-filter-prog">${progFilterOpts}</select></div>
         <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-batch">Filter Angkatan / Kelas</label><select id="cert-filter-batch">${batchOpts}</select></div>
-        <div class="row" style="gap:6px">
+        <div class="row" style="gap:6px;flex-wrap:wrap">
           <button type="button" class="button small" data-action="cert-select-all">Pilih Semua (${filteredPaid.length})</button>
           <button type="button" class="button small ghost" data-action="cert-unselect-all">Batal Pilih</button>
+          <button type="button" class="button small green" data-action="direct-download-selected-certs">↓ Unduh PDF Peserta Tercentang</button>
         </div>
       </div>
       <div style="max-height:220px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;margin-top:10px;background:#fff">
@@ -2754,8 +2922,8 @@ function renderCertificateEditor(){
         ${field('Tanggal Terbit','issued','date',new Date().toISOString().slice(0,10),'required')}
         ${field('Logo Utama','main','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="main"')}
         ${field('Logo Mitra (opsional)','partner','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="partner"')}
-        ${field('Nama Penandatangan Kiri','leftName','text','','maxlength="100"')}
-        ${field('Jabatan Kiri','leftTitle','text','','maxlength="100"')}
+        ${field('Nama Penandatangan Kiri','leftName','text',cfg.leftSignerName||'','maxlength="100"')}
+        ${field('Jabatan Kiri','leftTitle','text',cfg.leftSignerTitle||'','maxlength="100"')}
         ${field('Tanda Tangan Kiri','left','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="left"')}
         ${field('Nama Penandatangan Kanan','rightName','text',cfg.signerName||author,'maxlength="100"')}
         ${field('Jabatan Kanan','rightTitle','text',cfg.signerTitle||'Direktur Haura Institute','maxlength="100"')}
@@ -2795,6 +2963,13 @@ function renderCertificateEditor(){
     if(cfgPath && !certImages.right && B?.storageConfigured && !isOffline()){
       try{
         certImages.right=await B.fileURL(cfgPath);
+        updateCertificate();
+      }catch{}
+    }
+    const leftCfgPath=state.cms?.certConfig?.leftSignaturePath;
+    if(leftCfgPath && !certImages.left && B?.storageConfigured && !isOffline()){
+      try{
+        certImages.left=await B.fileURL(leftCfgPath);
         updateCertificate();
       }catch{}
     }
@@ -3289,10 +3464,14 @@ function openCashPaymentModal(enrollmentId){
   const bill=HauraFinance.billingBreakdown(enr);
   modal('Terima Pembayaran Tunai (Cash)',`
     <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b><br>Program: <b>${esc(enr.programTitle||'Program')}</b></p>
-    <p style="font-size:13.5px">Total Biaya: <b>${money(bill.billedTotal)}</b> · Terbayar: <b>${money(bill.paidAmount)}</b> · Sisa: <b style="color:#b45309">${money(bill.remainingBalance)}</b></p>
+    <p style="font-size:13.5px">Harga Standar: <b>${money(bill.billedTotal)}</b> · Terbayar: <b>${money(bill.paidAmount)}</b> · Sisa Standar: <b style="color:#b45309">${money(bill.remainingBalance)}</b></p>
     <form data-form="record-cash-payment" data-enr="${esc(enr.id)}">
-      ${field('Nominal Uang Tunai Diterima (Rp)','amount','number',String(bill.remainingBalance),`required min="1000" max="${bill.remainingBalance}" step="1000"`)}
-      ${field('Catatan Kuitansi (opsional)','note','text','Pembayaran tunai diterima langsung','maxlength="300"')}
+      ${field('Nominal Uang Tunai Diterima (Rp)','amount','number',String(bill.remainingBalance),'required min="0" step="1000"')}
+      <label class="check-label" style="margin:10px 0;background:#ecfdf5;padding:10px;border-radius:8px;border:1px solid #a7f3d0">
+        <input type="checkbox" name="markAsPaidFull" checked>
+        <span><b>Kategorikan LUNAS</b> (meskipun nominal berbeda/diskon dari harga standar)</span>
+      </label>
+      ${field('Catatan Kuitansi / Keterangan Harga Khusus','note','text','Pembayaran tunai lunas','maxlength="300"')}
       ${submit('Simpan & Terbitkan Kuitansi Tunai','green')}
     </form>
   `);
@@ -3305,9 +3484,13 @@ function openDirectCashEnrollModal(){
       <div class="field"><label for="dce-user">Pilih Peserta</label><select id="dce-user" name="userId" required>${userOptions(false)}</select></div>
       <div class="field"><label for="dce-prog">Pilih Program / UKOM / PMK</label><select id="dce-prog" name="programId" required>
         <option value="">— Pilih Program —</option>
-        ${progs.map(p=>`<option value="${esc(p.id)}">${esc(p.title)} (${money(HauraFinance.programFee(p))})</option>`).join('')}
+        ${progs.map(p=>`<option value="${esc(p.id)}">${esc(p.title)} (Standar: ${money(HauraFinance.programFee(p))})</option>`).join('')}
       </select></div>
-      ${field('Nominal Tunai Diterima (Rp)','amount','number','','required min="1000" step="1000"')}
+      ${field('Nominal Tunai Diterima (Rp — bebas sesuai kesepakatan admin)','amount','number','','required min="0" step="1000"')}
+      <label class="check-label" style="margin:10px 0;background:#ecfdf5;padding:10px;border-radius:8px;border:1px solid #a7f3d0">
+        <input type="checkbox" name="markAsPaidFull" checked>
+        <span><b>Langsung Kategorikan LUNAS</b> (Sisa tagihan Rp 0 meskipun nominal berbeda dari harga katalog)</span>
+      </label>
       ${field('Catatan Kuitansi','note','text','Pendaftaran & pembayaran tunai langsung','maxlength="300"')}
       ${submit('Simpan & Terbitkan Kuitansi','green')}
     </form>
@@ -3319,9 +3502,15 @@ function openReviewPaymentModal(enrollmentId,paymentId){
   const pay=(enr?.payments||[]).find(p=>p.id===paymentId);
   if(!enr||!pay)throw new Error('Data tidak ditemukan.');
   const u=state.users.find(x=>x.id===enr.userId);
+  const bill=HauraFinance.billingBreakdown(enr);
   modal('Verifikasi Pembayaran',`
     <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b> · Nominal: <b style="color:#087b4b">${money(pay.amount)}</b></p>
+    <p style="font-size:13px">Harga Standar: <b>${money(bill.billedTotal)}</b> · Sudah Terkonfirmasi: <b>${money(bill.paidAmount)}</b></p>
     ${pay.proofPath?`<div style="text-align:center;margin:10px 0"><img src="./assets/logo.png" data-file="${esc(pay.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></div>`:''}
+    <label class="check-label" style="margin:10px 0;background:#ecfdf5;padding:10px;border-radius:8px;border:1px solid #a7f3d0">
+      <input type="checkbox" id="reviewMarkAsPaidFull" name="markAsPaidFull">
+      <span><b>Kategorikan LUNAS</b> (meskipun nominal berbeda/diskon dari harga standar)</span>
+    </label>
     ${field('Catatan Admin','reviewNote','text',pay.note||'','maxlength="300"')}
     <div class="row" style="gap:8px;margin-top:12px">
       <button class="button green" data-action="confirm-payment" data-enr="${esc(enr.id)}" data-pay="${esc(pay.id)}">Konfirmasi Sah & Terbitkan Kuitansi</button>
@@ -3409,6 +3598,13 @@ function renderValidation(force=false){
     </div>
 
     <div class="card" style="margin-bottom:16px">
+      <div class="row spread" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
+        <b style="font-size:14px">Pengaturan Angkatan / Kelas Massal (${list.length} Peserta Tampil)</b>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button type="button" class="button small" data-action="val-select-all-batch">Centang Semua di Filter Ini (${list.length})</button>
+          <button type="button" class="button small ghost" data-action="val-unselect-all-batch">Batal Centang</button>
+        </div>
+      </div>
       <form data-form="assign-batch" class="row" style="gap:10px;align-items:end;flex-wrap:wrap">
         <div class="field" style="margin:0;flex:1;min-width:220px">${field('Atur Nama Angkatan / Kelas untuk Peserta Tercentang','batchName','text','','required maxlength="80" placeholder="Contoh: Angkatan I - 2026"')}</div>
         ${submit('Terapkan ke Peserta Tercentang','green')}
@@ -3703,7 +3899,7 @@ async function doAction(action,el){
     return;
   }
   if(action==='chat-subtab'){member();chatSubTab=el.dataset.id;renderMemberChatAndAlkes(true);hydrate();return;}
-  if(action==='alkes-qty'){member();const id=el.dataset.id,delta=Number(el.dataset.delta||0);alkesCart[id]=Math.max(0,(Number(alkesCart[id]||0)+delta));renderMemberChatAndAlkes(true);hydrate();return;}
+  if(action==='alkes-qty'){member();const id=el.dataset.id,delta=Number(el.dataset.delta||0);alkesCart[id]=Math.max(0,(Number(alkesCart[id]||0)+delta));if(tab==='alkes')renderMemberAlkes(true);else renderMemberChatAndAlkes(true);hydrate();return;}
   if(action==='baju-qty'){member();const id=el.dataset.id,delta=Number(el.dataset.delta||0);bajuCart[id]=Math.max(0,(Number(bajuCart[id]||0)+delta));renderMemberBaju(true);hydrate();return;}
 
   if(action==='start-eval-exam'){
@@ -3853,6 +4049,45 @@ async function doAction(action,el){
     openEbookReader({...b,_htmlContent:html});
     return;
   }
+  if(action==='download-ebook-offline'){
+    member();
+    const b=state.ebooks.find(x=>x.id===el.dataset.id);
+    if(!b||!b.htmlPath)throw new Error('Buku digital tidak ditemukan.');
+    setBuffering(true, `Mengunduh "${b.title}" ke penyimpanan offline…`);
+    try{
+      const html=await B.readHtmlFile(b.htmlPath);
+      if(!html)throw new Error('Konten buku kosong.');
+      await saveOfflineEbookHtml(b, html);
+      await idbPut('meta', {userId: String(me.uid), ebooks: state.ebooks, updatedAt: Date.now()});
+      renderMemberModules(true);
+      return toast(`"${b.title}" berhasil diunduh dan siap dibaca offline.`);
+    }finally{
+      setBuffering(false);
+    }
+  }
+  if(action==='download-all-ebooks-offline'){
+    member();
+    const htmlBooks=state.ebooks.filter(b=>b.kind==='html'&&b.htmlPath);
+    if(!htmlBooks.length)throw new Error('Tidak ada buku HTML untuk diunduh.');
+    setBuffering(true, `Menyiapkan unduhan 0 / ${htmlBooks.length} buku…`);
+    try{
+      let ok=0;
+      for(let i=0;i<htmlBooks.length;i++){
+        const b=htmlBooks[i];
+        setBuffering(true, `Mengunduh buku ${i+1} / ${htmlBooks.length}: ${b.title}…`);
+        const html=await B.readHtmlFile(b.htmlPath);
+        if(html){
+          await saveOfflineEbookHtml(b, html);
+          ok++;
+        }
+      }
+      await idbPut('meta', {userId: String(me.uid), ebooks: state.ebooks, updatedAt: Date.now()});
+      renderMemberModules(true);
+      return toast(`${ok} dari ${htmlBooks.length} buku berhasil diunduh untuk mode offline.`);
+    }finally{
+      setBuffering(false);
+    }
+  }
   if(action==='order-physical-book'){member();return openOrderPhysicalBookModal(el.dataset.id);}
   if(action==='order-physical-from-reader'){
     member();
@@ -3889,7 +4124,20 @@ async function doAction(action,el){
   if(action==='confirm-payment'){
     adminOnly();
     const note=$('#reviewNote')?.value.trim()||'';
+    const markFull=Boolean($('#reviewMarkAsPaidFull')?.checked);
+    const enr=state.enrollments.find(e=>e.id===el.dataset.enr);
+    const pay=(enr?.payments||[]).find(p=>p.id===el.dataset.pay);
+    const prevPaid=enr ? Number(HauraFinance.billingBreakdown(enr).paidAmount||0) : 0;
+    const payAmount=Number(pay?.amount||0);
     const res=await B.confirmPayment({enrollmentId:el.dataset.enr,paymentId:el.dataset.pay,note});
+    if(markFull && el.dataset.enr){
+      await B.patch('enrollments', el.dataset.enr, {
+        paymentStatus: 'paid_full',
+        forcePaidFull: true,
+        billedTotal: prevPaid + payAmount,
+        updatedAt: B.stamp()
+      });
+    }
     close();
     return toast(res?.receiptNumber?`Pembayaran sah! No. Kuitansi: ${res.receiptNumber}`:'Pembayaran dikonfirmasi.');
   }
@@ -3990,6 +4238,23 @@ async function doAction(action,el){
     renderCMS();
     return toast('Foto banner dihapus.');
   }
+  if(action==='edit-alkes'){
+    adminOnly();
+    const a=state.alkes.find(x=>x.id===el.dataset.id);
+    if(!a)throw new Error('Item alkes tidak ditemukan.');
+    return modal('Edit Item Alkes / BMHP',`
+      <form data-form="edit-alkes" data-id="${esc(a.id)}">
+        ${field('Nama Alkes / Infus Set / BMHP','name','text',a.name||'','required maxlength="180"')}
+        ${field('Satuan (Set / Box / Pcs / Paket)','unit','text',a.unit||'Set','required maxlength="60"')}
+        ${field('Harga Satuan (Rp)','price','number',String(a.price||0),'required min="500" step="500"')}
+        ${area('Spesifikasi & Kelengkapan Isi','description',a.description||'','maxlength="1000"')}
+        ${field('Ganti Foto Produk Alkes (opsional)','alkesImg','file','','accept="image/jpeg,image/png,image/webp"')}
+        ${submit('Simpan Perubahan','green')}
+      </form>
+    `);
+  }
+  if(action==='val-select-all-batch'){adminOnly();document.querySelectorAll('.user-batch-pick').forEach(cb=>cb.checked=true);return;}
+  if(action==='val-unselect-all-batch'){adminOnly();document.querySelectorAll('.user-batch-pick').forEach(cb=>cb.checked=false);return;}
   if(action==='archive-alkes'){adminOnly();await B.patch('alkes',el.dataset.id,{archived:true});return toast('Item diarsipkan.');}
   if(action==='delete-expense'){adminOnly();await B.remove('expenses',el.dataset.id);return toast('Pengeluaran dihapus.');}
 
@@ -4035,6 +4300,41 @@ async function doAction(action,el){
 
   if(action==='cert-select-all'){document.querySelectorAll('.cert-pick').forEach(cb=>cb.checked=true);updateCertificate();return;}
   if(action==='cert-unselect-all'){document.querySelectorAll('.cert-pick').forEach(cb=>cb.checked=false);updateCertificate();return;}
+  if(action==='direct-download-selected-certs'){
+    adminOnly();
+    const pickedIds=[...document.querySelectorAll('.cert-pick:checked')].map(cb=>cb.value);
+    if(!pickedIds.length)throw new Error('Centang minimal satu peserta terlebih dahulu.');
+    const c=certificateData();
+    setBuffering(true, `Menyiapkan ${pickedIds.length} halaman sertifikat PDF…`);
+    try{
+      const {jsPDF}=await import('../vendor/pdf.js');
+      const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+      for(let i=0;i<pickedIds.length;i++){
+        const enr=state.enrollments.find(e=>e.id===pickedIds[i]);
+        if(!enr)continue;
+        const existingCert=state.certificates.find(x=>x.enrollmentId===enr.id);
+        const serial=existingCert?.serial || nextAutoSerial(i, enr.programId||c.programSelectId||'');
+        setBuffering(true, `Merender sertifikat ${i+1} / ${pickedIds.length} (${serial})…`);
+        updateCertificate(enr, serial);
+        const canvas=await captureCertificate();
+        if(i>0)pdf.addPage('a4','landscape');
+        pdf.addImage(canvas.toDataURL('image/jpeg',.94),'JPEG',0,0,297,210);
+      }
+      pdf.save(`Sertifikat_Haura_${new Date().toISOString().slice(0,10)}.pdf`);
+      updateCertificate();
+      return toast(`${pickedIds.length} sertifikat berhasil diunduh dalam 1 file PDF.`);
+    }finally{
+      setBuffering(false);
+    }
+  }
+  if(action==='verify-cert-modal'){
+    return modal('Verifikasi Keaslian Sertifikat Haura Institute',`
+      <form data-form="verify-cert-form">
+        ${field('Masukkan Nomor Seri Sertifikat','serial','text','','required placeholder="Contoh: HI/WC/2026/0001"')}
+        ${submit('Periksa Keaslian Sertifikat','green')}
+      </form>
+    `);
+  }
   if(action==='issued-select-all'){document.querySelectorAll('.issued-pick').forEach(cb=>cb.checked=true);return;}
   if(action==='verify-cert-preview'){
     const serial=el.dataset.serial;
@@ -4212,10 +4512,28 @@ async function submitForm(form,data){
     const batchName=String(data.get('batchName')||'').trim();
     const picked=[...document.querySelectorAll('.user-batch-pick:checked')].map(cb=>cb.value);
     if(!picked.length)throw new Error('Centang minimal satu peserta.');
-    for(const uidTarget of picked){
-      await B.patch('users',uidTarget,{batch:batchName,updatedAt:B.stamp()});
+
+    const CHUNK_SIZE = 15;
+    setBuffering(true, `Menyimpan angkatan "${batchName}" untuk 0 / ${picked.length} peserta…`);
+    try{
+      for(let i=0; i<picked.length; i+=CHUNK_SIZE){
+        const chunk = picked.slice(i, i+CHUNK_SIZE);
+        const batchOp = B.F.writeBatch();
+        for(const uidTarget of chunk){
+          batchOp.update(B.F.doc(B.dbInstance(), 'users', uidTarget), {
+            batch: batchName,
+            updatedAt: B.stamp()
+          });
+        }
+        await batchOp.commit();
+        const done = Math.min(picked.length, i + chunk.length);
+        setBuffering(true, `Menyimpan angkatan "${batchName}" untuk ${done} / ${picked.length} peserta…`);
+      }
+      renderValidation(true);
+      return toast(`Berhasil! Angkatan "${batchName}" diterapkan ke seluruh ${picked.length} peserta terpilih.`);
+    }finally{
+      setBuffering(false);
     }
-    return toast(`Angkatan "${batchName}" diterapkan ke ${picked.length} peserta.`);
   }
 
   if(kind==='admin-set-access'){
@@ -4270,6 +4588,16 @@ async function submitForm(form,data){
     const res=await B.verifyReceipt(serial);
     if(!res?.valid || !res.receipt)throw new Error('Nomor kuitansi tidak ditemukan atau belum sah.');
     return showReceiptVerificationResult(res.receipt);
+  }
+  if(kind==='verify-cert-form'){
+    const serial=String(data.get('serial')||'').trim();
+    const idx=state.cms?.certIndex||{};
+    const rec=idx[serial]||Object.values(idx).find(x=>String(x.serial||'').toLowerCase()===serial.toLowerCase());
+    if(!rec)throw new Error('Nomor sertifikat tidak ditemukan dalam pangkalan data resmi Haura Institute.');
+    close();
+    history.replaceState(null,'',`?verify=${encodeURIComponent(rec.serial)}`);
+    verifyHandled=false;
+    return checkPublicVerification();
   }
 
   if(kind==='submit-charity'){
@@ -4582,6 +4910,7 @@ if(kind==='save-cert-config'){
     adminOnly();
     const prevCfg=state.cms?.certConfig||{};
     let signaturePath=prevCfg.signaturePath||'';
+    let leftSignaturePath=prevCfg.leftSignaturePath||'';
     let stampPath=prevCfg.stampPath||'';
     const sigFile=data.get('signatureFile');
     if(sigFile && sigFile.size>0){
@@ -4589,6 +4918,13 @@ if(kind==='save-cert-config'){
       if(signaturePath)await B.removeFile(signaturePath).catch(()=>{});
       signaturePath=up.path;
       certImages.right=await B.fileURL(up.path).catch(()=>certImages.right);
+    }
+    const leftSigFile=data.get('leftSignatureFile');
+    if(leftSigFile && leftSigFile.size>0){
+      const up=await B.uploadFile(`certAssets/left_${uid()}`,leftSigFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
+      if(leftSignaturePath)await B.removeFile(leftSignaturePath).catch(()=>{});
+      leftSignaturePath=up.path;
+      certImages.left=await B.fileURL(up.path).catch(()=>certImages.left);
     }
     const stampFile=data.get('stampFile');
     if(stampFile && stampFile.size>0){
@@ -4619,9 +4955,12 @@ if(kind==='save-cert-config'){
       signerName:String(data.get('signerName')||author).trim(),
       signerTitle:String(data.get('signerTitle')||'Direktur Haura Institute').trim(),
       signerIdNumber:String(data.get('signerIdNumber')||'').trim(),
+      leftSignerName:String(data.get('leftSignerName')||'').trim(),
+      leftSignerTitle:String(data.get('leftSignerTitle')||'').trim(),
       city:String(data.get('city')||'Lombok Tengah').trim(),
       bodyTemplate:String(data.get('bodyTemplate')||'').trim(),
       signaturePath,
+      leftSignaturePath,
       stampPath,
       actionCodes:nextActionCodes,
       predicateRules:{
@@ -4644,12 +4983,22 @@ if(kind==='save-cert-config'){
     const pickedIds=[...document.querySelectorAll('.cert-pick:checked')].map(cb=>cb.value);
     if(!pickedIds.length)throw new Error('Centang minimal satu peserta yang sudah lunas.');
     const c=certificateData();
+    setBuffering(true, `Menyiapkan penerbitan ${pickedIds.length} sertifikat…`);
+    try{
+    const typedLeftName=String(c.leftName??'').trim();
+    const typedLeftTitle=String(c.leftTitle??'').trim();
+    const prevCertCfg=state.cms?.certConfig||{};
+    if(typedLeftName!==String(prevCertCfg.leftSignerName||'') || typedLeftTitle!==String(prevCertCfg.leftSignerTitle||'')){
+      const updatedCertCfg={...prevCertCfg, leftSignerName:typedLeftName, leftSignerTitle:typedLeftTitle};
+      state.cms={...state.cms, certConfig:updatedCertCfg};
+      await B.saveCMS(state.cms);
+    }
     const {jsPDF}=await import('../vendor/pdf.js');
     const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
     let pageIdx=0;
 
-    toast(`Menerbitkan & mencetak ${pickedIds.length} sertifikat dengan penguncian nomor server…`);
     for(let i=0;i<pickedIds.length;i++){
+      setBuffering(true, `Menerbitkan & merender sertifikat ${i+1} / ${pickedIds.length}…`);
       const enr=state.enrollments.find(e=>e.id===pickedIds[i]);
       if(!enr)continue;
       const u=state.users.find(x=>x.id===enr.userId);
@@ -4710,6 +5059,9 @@ if(kind==='save-cert-config'){
     if($('#serial'))$('#serial').value=nextAutoSerial(0, c.programSelectId||'');
     updateCertificate();
     return toast(`${pageIdx} sertifikat berhasil diterbitkan & diunduh.`);
+    }finally{
+      setBuffering(false);
+    }
   }
 
   if(kind==='distribute-ebook'){
@@ -4718,19 +5070,37 @@ if(kind==='save-cert-config'){
     const targetType=String(data.get('targetType')||'all').trim();
     const batch=String(data.get('batch')||'').trim();
     const programId=String(data.get('programId')||'').trim();
-    const userIds=[...document.querySelectorAll('.dist-user-pick:checked')].map(cb=>cb.value);
+    const approvedUsers=state.users.filter(u=>u.status==='approved');
+    let userIds=[];
 
     if(!ebookId)throw new Error('Pilih buku digital yang akan didistribusikan.');
-    if(targetType==='batch' && !batch)throw new Error('Pilih angkatan / kelas target.');
-    if(targetType==='program' && !programId)throw new Error('Pilih program pelatihan target.');
-    if(targetType==='users' && !userIds.length)throw new Error('Centang minimal satu peserta target.');
+    if(targetType==='all'){
+      userIds=approvedUsers.map(u=>u.id);
+    }else if(targetType==='batch'){
+      if(!batch)throw new Error('Pilih angkatan / kelas target.');
+      userIds=approvedUsers.filter(u=>String(u.batch||'').trim().toLowerCase()===batch.toLowerCase()).map(u=>u.id);
+      if(!userIds.length)throw new Error(`Tidak ada peserta aktif di angkatan "${batch}".`);
+    }else if(targetType==='program'){
+      if(!programId)throw new Error('Pilih program pelatihan target.');
+      const enrUserIds=new Set(state.enrollments.filter(e=>e.programId===programId).map(e=>e.userId));
+      userIds=approvedUsers.filter(u=>enrUserIds.has(u.id)).map(u=>u.id);
+      if(!userIds.length)throw new Error('Belum ada peserta aktif pada program tersebut.');
+    }else if(targetType==='users'){
+      userIds=[...document.querySelectorAll('.dist-user-pick:checked')].map(cb=>cb.value);
+      if(!userIds.length)throw new Error('Centang minimal satu peserta target.');
+    }
 
-    const res=await B.distributeEbook({ebookId,targetType,batch,programId,userIds});
-    close();
-    renderModuleAdmin();
-    const added=Number(res?.distributedCount ?? res?.addedCount ?? res?.created ?? 0);
-    const skipped=Number(res?.skippedCount ?? res?.skipped ?? 0);
-    return toast(`Buku berhasil dibagikan: ${added} penerima baru${skipped>0?`, ${skipped} penerima ganda dilewati otomatis`:''}.`);
+    setBuffering(true, `Membagikan buku ke ${userIds.length} peserta…`);
+    try{
+      const res=await B.distributeEbook({ebookId,targetType,batch,programId,userIds});
+      close();
+      renderModuleAdmin();
+      const added=Number(res?.distributedCount ?? res?.addedCount ?? res?.created ?? userIds.length);
+      const skipped=Number(res?.skippedCount ?? res?.skipped ?? 0);
+      return toast(`Buku berhasil dibagikan ke ${added} penerima${skipped>0?` (${skipped} duplikat dilewati)`:''}.`);
+    }finally{
+      setBuffering(false);
+    }
   }
 
   if(kind==='paid-enroll'){
@@ -4757,8 +5127,20 @@ if(kind==='save-cert-config'){
     adminOnly();
     const enrollmentId=form.dataset.enr;
     const amount=Number(data.get('amount')||0);
-    const note=String(data.get('note')||'Pembayaran tunai diterima langsung').trim();
+    const note=String(data.get('note')||'Pembayaran tunai lunas').trim();
+    const markFull=Boolean(data.get('markAsPaidFull'));
+    const enr=state.enrollments.find(e=>e.id===enrollmentId);
+    const prevPaid=enr ? Number(HauraFinance.billingBreakdown(enr).paidAmount||0) : 0;
     const res=await B.recordCashPayment({enrollmentId,amount,note});
+    const targetEnrId=res?.enrollmentId || enrollmentId;
+    if(markFull && targetEnrId){
+      await B.patch('enrollments', targetEnrId, {
+        paymentStatus: 'paid_full',
+        forcePaidFull: true,
+        billedTotal: prevPaid + amount,
+        updatedAt: B.stamp()
+      });
+    }
     close();
     if(res?.receipt){
       openReceiptWindow(res.receipt);
@@ -4771,8 +5153,17 @@ if(kind==='save-cert-config'){
     const userId=String(data.get('userId')||'').trim();
     const programId=String(data.get('programId')||'').trim();
     const amount=Number(data.get('amount')||0);
-    const note=String(data.get('note')||'Pendaftaran & bayar tunai langsung').trim();
+    const note=String(data.get('note')||'Pendaftaran & pembayaran tunai langsung').trim();
+    const markFull=Boolean(data.get('markAsPaidFull'));
     const res=await B.directCashEnroll({userId,programId,amount,note});
+    if(markFull && res?.enrollmentId){
+      await B.patch('enrollments', res.enrollmentId, {
+        paymentStatus: 'paid_full',
+        forcePaidFull: true,
+        billedTotal: amount,
+        updatedAt: B.stamp()
+      });
+    }
     close();
     if(res?.receipt){
       openReceiptWindow(res.receipt);
@@ -4833,8 +5224,33 @@ if(kind==='save-cert-config'){
       archived:false,
       createdAt:B.stamp()
     });
-    renderFinanceAdmin(true);
+    if(tab==='alkes-admin')renderAlkesAdmin(true);
+    else renderFinanceAdmin(true);
     return toast('Produk alkes ditambahkan.');
+  }
+  if(kind==='edit-alkes'){
+    adminOnly();
+    const existing=state.alkes.find(a=>a.id===form.dataset.id);
+    if(!existing)throw new Error('Item alkes tidak ditemukan.');
+    let imagePath=existing.imagePath||'';
+    const imgFile=data.get('alkesImg');
+    if(imgFile && imgFile.size>0){
+      const up=await B.uploadFile(`alkesCatalog/${uid()}`,imgFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
+      if(imagePath)await B.removeFile(imagePath).catch(()=>{});
+      imagePath=up.path;
+    }
+    await B.patch('alkes',existing.id,{
+      name:String(data.get('name')||'').trim(),
+      unit:String(data.get('unit')||'Set').trim(),
+      price:Number(data.get('price')||0),
+      description:String(data.get('description')||'').trim(),
+      imagePath,
+      updatedAt:B.stamp()
+    });
+    close();
+    if(tab==='alkes-admin')renderAlkesAdmin(true);
+    else renderFinanceAdmin(true);
+    return toast('Item alkes diperbarui.');
   }
 
   if(kind==='order-alkes'){
@@ -4863,7 +5279,8 @@ if(kind==='save-cert-config'){
       createdAt:B.stamp()
     });
     alkesCart={};
-    renderMemberChatAndAlkes(true);
+    if(tab==='alkes')renderMemberAlkes(true);
+    else renderMemberChatAndAlkes(true);
     return toast('Pesanan alkes terkirim.');
   }
 
@@ -5205,7 +5622,7 @@ B = backend;
     B.watch('programs',[B.F.where('archived','==',false)],rows=>applyPublicSnapshot(rows,'programs'),fail);
     B.watch('news',[B.F.where('archived','==',false)],rows=>applyPublicSnapshot(rows,'news'),fail);
     B.watch('donations',[],rows=>applyPublicSnapshot(rows,'donations'),fail);
-    B.watch('alkes',[B.F.where('archived','==',false)],rows=>{state.alkes=rows;scheduleRefreshSection();},fail);
+    B.watch('alkes',[],rows=>{state.alkes=rows.filter(r=>r.archived!==true);scheduleRefreshSection();},fail);
   }
 
   B.F.onAuthStateChanged(B.authInstance(),async user=>{
