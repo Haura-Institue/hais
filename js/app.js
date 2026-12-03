@@ -1,6 +1,33 @@
 import {installHelp} from './pwa.js';
 import {HauraFinance} from './finance.js';
 const $ = s => document.querySelector(s);
+function ensureToastEl(){
+  let el = $('#toast');
+  if(!el && document.body){
+    el = document.createElement('div');
+    el.id = 'toast';
+    el.hidden = true;
+    el.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:10050;background:#082740;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 10px 26px rgba(0,0,0,.28);max-width:420px;font-size:13.5px;line-height:1.45';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function ensureModalEl(){
+  let dlg = $('#modal');
+  if(!dlg && document.body){
+    dlg = document.createElement('dialog');
+    dlg.id = 'modal';
+    dlg.style.cssText = 'border:none;border-radius:14px;padding:0;max-width:560px;width:calc(100% - 24px);box-shadow:0 20px 50px rgba(0,0,0,.3);background:#fff;color:#0f172a';
+    dlg.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #e2e8f0;background:#082740;color:#fff">
+      <h3 id="modal-title" style="margin:0;font-size:16px"></h3>
+      <button type="button" id="modal-close" aria-label="Tutup" style="background:none;border:none;color:#fff;font-size:22px;cursor:pointer;line-height:1">&times;</button>
+    </div><div id="modal-body" style="padding:18px;max-height:80vh;overflow-y:auto"></div>`;
+    document.body.appendChild(dlg);
+    dlg.querySelector('#modal-close').onclick = close;
+    dlg.addEventListener('click', ev => { if(ev.target === dlg) close(); });
+  }
+  return dlg;
+}
 const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = v => HauraFinance.money(v);
 const date = v => v?.toDate ? v.toDate().toLocaleString('id-ID') : (typeof v === 'string' && v ? new Date(v).toLocaleString('id-ID') : '');
@@ -361,7 +388,15 @@ const OfflineAuth = {
   }
 };
 
-function toast(message){ $('#toast').textContent=message; $('#toast').hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('#toast').hidden=true,5000); }
+function toast(message){
+  const el = ensureToastEl();
+  if(!el){ console.warn('[HAURA]', message); return; }
+  el.textContent = String(message || '');
+  el.hidden = false;
+  el.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; el.style.display = ''; }, 5500);
+}
 function setBuffering(active, text = 'Sedang memproses data, mohon tunggu…') {
   let box = document.getElementById('haura-buffering-bar');
   if (!box) {
@@ -382,8 +417,33 @@ function setBuffering(active, text = 'Sedang memproses data, mohon tunggu…') {
   box.style.display = active ? 'flex' : 'none';
 }
 function fail(error){ console.error(error); toast(B?.errorMessage(error)||error.message||'Terjadi kesalahan.'); }
-function modal(title,body){ $('#modal-title').textContent=title; $('#modal-body').innerHTML=body; if(!$('#modal').open) $('#modal').showModal(); hydrate(); }
-function close(){ $('#modal').close(); $('#modal-body').innerHTML=''; }
+function modal(title,body){
+  const dlg = ensureModalEl();
+  if(!dlg) return;
+  const titleEl = $('#modal-title');
+  const bodyEl = $('#modal-body');
+  if(titleEl) titleEl.textContent = title;
+  if(bodyEl) bodyEl.innerHTML = body;
+  if(typeof dlg.showModal === 'function'){
+    if(!dlg.open){
+      try{ dlg.showModal(); }catch{ dlg.setAttribute('open',''); }
+    }
+  }else{
+    dlg.setAttribute('open','');
+  }
+  hydrate();
+}
+function close(){
+  const dlg = $('#modal');
+  if(!dlg) return;
+  if(typeof dlg.close === 'function' && dlg.open){
+    try{ dlg.close(); }catch{ dlg.removeAttribute('open'); }
+  }else{
+    dlg.removeAttribute('open');
+  }
+  const bodyEl = $('#modal-body');
+  if(bodyEl) bodyEl.innerHTML = '';
+}
 function field(label,name,type='text',value='',extra=''){return `<div class="field"><label for="${esc(name)}">${label}</label><input id="${esc(name)}" name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}></div>`;}
 function area(label,name,value='',extra=''){return `<div class="field"><label for="${esc(name)}">${label}</label><textarea id="${esc(name)}" name="${esc(name)}" ${extra}>${esc(value)}</textarea></div>`;}
 const submit = (text='Simpan',klass='') => `<button class="button ${klass}" type="submit">${text}</button>`;
@@ -963,11 +1023,14 @@ function publicRender(){
   });
   if(!shouldRender('public', sig)) return;
 
-  $('#brand-text').textContent=state.cms.logoText||'HAURA';
+  if($('#brand-text')) $('#brand-text').textContent=state.cms.logoText||'HAURA';
   applyBrandLogos();
   renderTopBannerSlider();
   renderPublicCharity();
-  if(B?.configured){$('#hero-title').textContent=state.cms.welcomeTitle;$('#hero-description').textContent=state.cms.welcomeText;}
+  if(B?.configured){
+    if($('#hero-title')) $('#hero-title').textContent=state.cms.welcomeTitle;
+    if($('#hero-description')) $('#hero-description').textContent=state.cms.welcomeText;
+  }
 
   const video=$('#hero-video'), iframe=$('#hero-iframe'), logo=$('#hero-logo');
   const drivePath=!offline ? (state.cms.videoPath||'') : '';
@@ -980,65 +1043,71 @@ function publicRender(){
     if(iframe){iframe.hidden=true;iframe.removeAttribute('src');}
     B.fileURL(drivePath).then(u=>{
       if(state.cms.videoPath!==drivePath)return;
-      if(video.getAttribute('src')!==u)video.src=u;
-      video.autoplay=true;video.loop=true;video.muted=true;
-      video.hidden=false;
-      logo.hidden=true;
-      video.play?.().catch(()=>{});
+      if(video){
+        if(video.getAttribute('src')!==u)video.src=u;
+        video.autoplay=true;video.loop=true;video.muted=true;
+        video.hidden=false;
+        video.play?.().catch(()=>{});
+      }
+      if(logo) logo.hidden=true;
     }).catch(()=>{});
   }else if(ytUrl && iframe){
-    video.pause();video.removeAttribute('src');video.hidden=true;
+    if(video){video.pause();video.removeAttribute('src');video.hidden=true;}
     if(iframe.getAttribute('src')!==ytUrl)iframe.src=ytUrl;
     iframe.hidden=false;
-    logo.hidden=true;
+    if(logo) logo.hidden=true;
   }else if(driveUrl && iframe){
-    video.pause();video.removeAttribute('src');video.hidden=true;
+    if(video){video.pause();video.removeAttribute('src');video.hidden=true;}
     if(iframe.getAttribute('src')!==driveUrl)iframe.src=driveUrl;
     iframe.hidden=false;
-    logo.hidden=true;
+    if(logo) logo.hidden=true;
   }else if(directUrl){
     if(iframe){iframe.hidden=true;iframe.removeAttribute('src');}
-    if(video.getAttribute('src')!==directUrl)video.src=directUrl;
-    video.autoplay=true;video.loop=true;video.muted=true;
-    video.hidden=false;
-    logo.hidden=true;
-    video.play?.().catch(()=>{});
+    if(video){
+      if(video.getAttribute('src')!==directUrl)video.src=directUrl;
+      video.autoplay=true;video.loop=true;video.muted=true;
+      video.hidden=false;
+      video.play?.().catch(()=>{});
+    }
+    if(logo) logo.hidden=true;
   }else{
-    video.pause();video.removeAttribute('src');video.hidden=true;
+    if(video){video.pause();video.removeAttribute('src');video.hidden=true;}
     if(iframe){iframe.hidden=true;iframe.removeAttribute('src');}
-    logo.hidden=false;
+    if(logo) logo.hidden=false;
   }
 
-  $('#public-programs').innerHTML=offline
+  if($('#public-programs')) $('#public-programs').innerHTML=offline
     ? empty('Mode offline aktif. Silakan klik "Masuk Portal" untuk membaca Buku Digital yang sudah tersimpan di perangkat Anda.')
     : (paidPrograms.length ? paidPrograms.map(p=>{
         const fee=HauraFinance.programFee(p), minDp=HauraFinance.programMinDp(p);
         return `<details><summary>${esc(p.title)} · <b>${money(fee)}</b></summary><p>${esc(p.description)}</p><div class="row spread" style="align-items:center;gap:8px;flex-wrap:wrap"><span class="price">Biaya: <b>${money(fee)}</b> · Min. Daftar: <b>${money(minDp)}</b></span><button class="button small" data-action="enroll" data-id="${esc(p.id)}">Daftar Pelatihan</button></div></details>`;
       }).join(''):empty('Belum ada program tersedia.'));
 
-  $('#public-news').innerHTML=offline
+  if($('#public-news')) $('#public-news').innerHTML=offline
     ? empty('Berita & pengumuman memerlukan koneksi internet.')
     : (state.news.length?state.news.map(n=>`<details><summary>${esc(n.title)}</summary><p>${esc(n.content)}</p><small class="muted">${date(n.createdAt)}</small></details>`).join(''):empty('Belum ada informasi terbaru.'));
 }
 
 function navRender(){
+  const navEl = $('#auth-nav');
+  if(!navEl) return;
   const offline = isOffline();
   if(!me){
-    $('#auth-nav').innerHTML = offline
+    navEl.innerHTML = offline
       ? '<button class="button light compact" data-action="login">Masuk Offline (Buku)</button>'
       : '<button class="button ghost compact" data-action="login">Masuk Portal</button><button class="button light compact" data-action="register">Pendaftaran</button>';
     return;
   }
   const displayName = esc(profile?.fullTitleName||profile?.name||me.email);
   if(offline){
-    $('#auth-nav').innerHTML = `
+    navEl.innerHTML = `
       <span class="muted" style="color:#fcd34d">● Mode Offline · ${displayName}</span>
       <button class="button light compact" data-action="dashboard">Buku Digital</button>
       <button class="button ghost compact" data-action="logout">Keluar</button>
     `;
     return;
   }
-  $('#auth-nav').innerHTML=`
+  navEl.innerHTML=`
     <span class="muted" style="color:#d2e2e8">${displayName}</span>
     <button class="button light compact" data-action="dashboard">Dashboard</button>
     <button class="button ghost compact" data-action="edit-biodata">Biodata</button>
@@ -1345,15 +1414,41 @@ function openOfflinePasswordModal(){
   `);
 }
 
+function builtinAccountForm(mode='login'){
+  const isReg = mode === 'register';
+  return `
+    <form data-form="${isReg ? 'builtin-register' : 'builtin-login'}">
+      ${isReg ? field('Nama Lengkap (dengan gelar jika ada)','name','text','','required maxlength="140" placeholder="Contoh: Ns. Ahmad Fudhali, S.Kep."') : ''}
+      ${isReg ? field('Instansi / Rumah Sakit / Kampus','institution','text','','required maxlength="140"') : ''}
+      ${isReg ? field('No. WhatsApp Aktif','phone','text','','required maxlength="30" placeholder="08xxxxxxxxxx"') : ''}
+      ${field('Email Aktif','email','email','','required autocomplete="username" placeholder="nama@email.com"')}
+      ${field('Password','password','password','','required minlength="6" maxlength="64" autocomplete="'+(isReg?'new-password':'current-password')+'"')}
+      ${submit(isReg ? 'Daftar Akun Peserta' : 'Masuk Portal', 'green')}
+    </form>
+    <p style="margin:12px 0 0;font-size:13px;text-align:center">
+      ${isReg
+        ? 'Sudah punya akun? <button type="button" class="button small ghost" data-action="login">Masuk di sini</button>'
+        : 'Belum punya akun? <button type="button" class="button small ghost" data-action="register">Daftar Peserta Baru</button>'
+      }
+    </p>
+  `;
+}
+
 function loginForm(){
   if(isOffline()) return offlineLoginForm();
-  ready();
-  modal('Masuk Portal',B.accountFrame('login'));
+  if(B?.configured && typeof B.accountFrame === 'function'){
+    modal('Masuk Portal', B.accountFrame('login'));
+    return;
+  }
+  modal('Masuk Portal', builtinAccountForm('login'));
 }
 function registerForm(){
   if(isOffline()) throw new Error('Pendaftaran peserta baru memerlukan koneksi internet.');
-  ready();
-  modal('Pendaftaran Peserta',B.accountFrame('register'));
+  if(B?.configured && typeof B.accountFrame === 'function'){
+    modal('Pendaftaran Peserta', B.accountFrame('register'));
+    return;
+  }
+  modal('Pendaftaran Peserta', builtinAccountForm('register'));
 }
 
 /* ============================================================================
@@ -4643,7 +4738,23 @@ document.addEventListener('change', e=>{
 
 document.addEventListener('click',async event=>{
   markUserActivity();
-  const button=event.target.closest('[data-action]');if(!button)return;
+  let button=event.target.closest('[data-action]');
+  if(!button){
+    const rawBtn=event.target.closest('button, a.button, [role="button"]');
+    if(rawBtn){
+      const bid=(rawBtn.id||'').toLowerCase();
+      const btxt=(rawBtn.textContent||'').trim().toLowerCase();
+      if(bid==='btn-login'||bid==='login-btn'||btxt==='masuk portal'||btxt==='masuk'){
+        event.preventDefault();
+        try{ return loginForm(); }catch(e){ return fail(e); }
+      }
+      if(bid==='btn-register'||bid==='register-btn'||btxt==='pendaftaran'||btxt==='daftar'){
+        event.preventDefault();
+        try{ return registerForm(); }catch(e){ return fail(e); }
+      }
+    }
+    return;
+  }
   const action=button.dataset.action,id=button.dataset.id;
   try{
     if(action==='login')return loginForm();
@@ -5338,6 +5449,48 @@ document.addEventListener('submit',async event=>{
   if(submitBtn)submitBtn.disabled=true;
 
   try{
+    if(kind==='builtin-login'){
+      ready();
+      const email = String(fd.get('email')||'').trim();
+      const password = String(fd.get('password')||'');
+      if(typeof B.login === 'function'){
+        await B.login(email, password);
+      }else if(B.F?.signInWithEmailAndPassword && B.authInstance){
+        await B.F.signInWithEmailAndPassword(B.authInstance(), email, password);
+      }else{
+        throw new Error('Fungsi login backend belum tersedia. Periksa file firebase.js.');
+      }
+      close();
+      toast('Berhasil masuk portal.');
+      return;
+    }
+    if(kind==='builtin-register'){
+      ready();
+      const name = String(fd.get('name')||'').trim();
+      const institution = String(fd.get('institution')||'').trim();
+      const phone = String(fd.get('phone')||'').trim();
+      const email = String(fd.get('email')||'').trim();
+      const password = String(fd.get('password')||'');
+      registering = true;
+      try{
+        if(typeof B.register === 'function'){
+          await B.register({name, fullTitleName:name, institution, phone, email, password});
+        }else if(B.F?.createUserWithEmailAndPassword && B.authInstance){
+          const cred = await B.F.createUserWithEmailAndPassword(B.authInstance(), email, password);
+          if(cred?.user?.uid && typeof B.saveBiodata === 'function'){
+            await B.saveBiodata(cred.user.uid, {name, fullTitleName:name, institution, phone, email, status:'pending'});
+          }
+        }else{
+          throw new Error('Fungsi pendaftaran backend belum tersedia. Periksa file firebase.js.');
+        }
+      }finally{
+        registering = false;
+      }
+      close();
+      toast('Pendaftaran berhasil! Menunggu aktivasi admin.');
+      if(B.F?.currentUser) await handleSession(B.F.currentUser);
+      return;
+    }
     if(kind==='offline-login'){
       const emailVal=String(fd.get('email')||'').trim();
       const passVal=String(fd.get('offlinePassword')||'');
@@ -6483,8 +6636,8 @@ async function initHauraApp(){
   try{
     backend=await import('./firebase.js');
   }catch(err){
-    console.error('Gagal memuat modul adapter Google Drive:', err);
-    toast('Gagal memuat adapter server: ' + (err?.message || 'Periksa file adapter backend'));
+    console.error('Gagal memuat modul ./firebase.js:', err);
+    toast('Adapter server (./firebase.js) gagal dimuat: ' + (err?.message || 'Periksa konfigurasi firebase.js / jaringan'));
     return;
   }
 
