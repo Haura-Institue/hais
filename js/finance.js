@@ -31,22 +31,24 @@ export const HauraFinance = {
     return Number(enr?.billedTotal || 0) <= 0;
   },
   remainingBalance(enr) {
+    if (!enr) return 0;
+    if (enr.paymentStatus === 'paid_full' || enr.forcePaidFull === true) return 0;
     const billed = Number(enr?.billedTotal || 0);
     const paid = Number(enr?.paidAmount || 0);
     return Math.max(0, billed - paid);
   },
-  isPaidFull(enr) {
+ isPaidFull(enr) {
     if (!enr) return false;
-    if (enr.paymentStatus === 'paid_full') return true;
+    if (enr.paymentStatus === 'paid_full' || enr.forcePaidFull === true) return true;
     if (this.isLegacyFree(enr)) return true;
     return this.remainingBalance(enr) === 0 && Number(enr?.billedTotal || 0) > 0;
   },
   billingBreakdown(enr) {
     const billedTotal = Number(enr?.billedTotal || 0);
     const paidAmount = Number(enr?.paidAmount || 0);
-    const remainingBalance = Math.max(0, billedTotal - paidAmount);
     const isPaidFull = this.isPaidFull(enr);
-    const percentPaid = billedTotal > 0 ? Math.min(100, Math.round((paidAmount / billedTotal) * 100)) : 100;
+    const remainingBalance = isPaidFull ? 0 : Math.max(0, billedTotal - paidAmount);
+    const percentPaid = isPaidFull ? 100 : (billedTotal > 0 ? Math.min(100, Math.round((paidAmount / billedTotal) * 100)) : 100);
     const confirmedPayments = (enr?.payments || []).filter(p => p.status === 'confirmed');
     const pendingPayments = (enr?.payments || []).filter(p => p.status === 'pending');
     const pendingAmount = pendingPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
