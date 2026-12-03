@@ -28,7 +28,15 @@ self.addEventListener('fetch', event => {
   // Jangan intersep API Google, database, upload, video, atau blob privat.
   if (req.method !== 'GET' || url.origin !== BASE.origin || !url.pathname.startsWith(BASE.pathname)) return;
   if (req.mode === 'navigate') {
-    event.respondWith(fetch(req).catch(async () => (await caches.open(CACHE)).match(new URL('index.html', BASE).href)));
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match(new URL('index.html', BASE).href);
+      const networkFetch = fetch(req).then(res => {
+        if (res && res.ok) cache.put(new URL('index.html', BASE).href, res.clone());
+        return res;
+      }).catch(() => cached);
+      return cached || networkFetch;
+    })());
     return;
   }
   if (!PUBLIC.has(url.href)) return;
