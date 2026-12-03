@@ -47,6 +47,12 @@ let state={
   evaluations:[],evaluationSubmissions:[]
 };
 let certImages={main:'./assets/logo.png',partner:'',left:'',right:'',stamp:''};
+const blobData = blob => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result || ''));
+  reader.onerror = () => reject(reader.error || new Error('Gagal membaca file gambar.'));
+  reader.readAsDataURL(blob);
+});
 const storageDataUrlCache=new Map();
 const storageDataUrlPending=new Map();
 async function ensureStorageDataUrl(filePath){
@@ -175,14 +181,16 @@ function openOfflineDB(){
   if(offlineDbPromise) return offlineDbPromise;
   offlineDbPromise = new Promise((resolve, reject) => {
     if(!('indexedDB' in window)) return reject(new Error('IndexedDB tidak didukung.'));
+    const timer = setTimeout(() => reject(new Error('Timeout membuka IndexedDB.')), 2500);
     const req = indexedDB.open(OFFLINE_DB_NAME, OFFLINE_DB_VER);
     req.onupgradeneeded = () => {
       const db = req.result;
       if(!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', {keyPath: 'userId'});
       if(!db.objectStoreNames.contains('html')) db.createObjectStore('html', {keyPath: 'id'});
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { clearTimeout(timer); resolve(req.result); };
+    req.onerror = () => { clearTimeout(timer); reject(req.error); };
+    req.onblocked = () => { clearTimeout(timer); reject(new Error('IndexedDB terblokir.')); };
   });
   return offlineDbPromise;
 }
@@ -6436,13 +6444,26 @@ window.addEventListener('offline', () => {
   syncNetworkState();
 });
 
-$('#modal-close').onclick=close;
-$('#modal').addEventListener('click',event=>{if(event.target===$('#modal'))close();});
+async function initHauraApp(){
+  if(!document.getElementById('haura-hidden-fix')){
+    const st=document.createElement('style');
+    st.id='haura-hidden-fix';
+    st.textContent='[hidden]{display:none !important;}';
+    document.head.appendChild(st);
+  }
 
-document.addEventListener('DOMContentLoaded',async()=>{
-  installHelp();
+  const closeBtn=$('#modal-close');
+  if(closeBtn) closeBtn.onclick=close;
+  const modalEl=$('#modal');
+  if(modalEl) modalEl.addEventListener('click',event=>{if(event.target===modalEl)close();});
+
+  // Render segera tombol Masuk Portal & Pendaftaran tanpa menunggu jaringan/DB
+  publicRender();
+  navRender();
+  try{ installHelp(); }catch(e){ console.warn('installHelp:', e); }
+
   await openOfflineDB().catch(()=>{});
-  await refreshOfflineBookIndex();
+  await refreshOfflineBookIndex().catch(()=>{});
 
   if(isOffline()){
     const badge=$('#network-status-pill');
@@ -6451,6 +6472,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
     if(saved){
       await enterOfflineSession(saved);
     }else{
+      resetRenderHashes();
       publicRender();
       navRender();
     }
@@ -6458,13 +6480,29 @@ document.addEventListener('DOMContentLoaded',async()=>{
   }
 
   let backend=null;
-  try{backend=await import('./firebase.js');}catch{}
+  try{
+    backend=await import('./firebase.js');
+  }catch(err){
+    console.error('Gagal memuat modul adapter Google Drive:', err);
+    toast('Gagal memuat adapter server: ' + (err?.message || 'Periksa file adapter backend'));
+    return;
+  }
+
   B=backend?.default||null;
   if(!B?.configured){
-    $('#hero-title').textContent='Konfigurasi server belum diisi';
-    $('#hero-description').textContent='Isi konfigurasi backend terlebih dahulu sebelum menjalankan portal.';
-    publicRender();navRender();return;
+    if($('#hero-title')) $('#hero-title').textContent='Konfigurasi Google Drive / Apps Script belum diisi';
+    if($('#hero-description')) $('#hero-description').textContent='Isi URL Web App Google Apps Script terlebih dahulu sebelum menjalankan portal.';
+    resetRenderHashes();
+    publicRender();
+    navRender();
+    return;
   }
+
+  B.onAuth(async user=>{
+    await handleSession(user);
+    checkPublicVerification();
+  });
+
   try{
     const cms=await B.readCMS();
     if(cms){
@@ -6472,6 +6510,8 @@ document.addEventListener('DOMContentLoaded',async()=>{
       if(cms._serverTime)recordTrustedTime(cms._serverTime);
     }
   }catch(e){fail(e);}
+
+  resetRenderHashes();
   publicRender();
   navRender();
   checkPublicVerification();
@@ -6485,9 +6525,10 @@ document.addEventListener('DOMContentLoaded',async()=>{
       if(!isOffline()&&!isUserBusy()&&(tab==='alkes'||tab==='baju'||tab==='chat'||tab==='alkes-admin'||tab==='baju-admin'))scheduleRefreshSection();
     },fail));
   }
+}
 
-  B.onAuth(async user=>{
-    await handleSession(user);
-    checkPublicVerification();
-  });
-});
+if(document.readyState==='loading'){
+  document.addEventListener('DOMContentLoaded', initHauraApp);
+}else{
+  initHauraApp();
+}
