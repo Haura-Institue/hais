@@ -29,6 +29,7 @@ let state={
     charity:{enabled:true,title:'Celengan Amal Haura Institute',description:'Dana sosial untuk kegiatan kemanusiaan, santunan, dan bakti kesehatan masyarakat.',totalCollected:0,totalDistributed:0},
     certConfig:{
       institutionName:'HAURA INSTITUTE',subtitle:'Center of Medical Excellence',intro:'Diberikan kepada:',
+      partnerName:'',partnerLogoPath:'',showParticipantPhoto:true,
       signerName:author,signerTitle:'Direktur Haura Institute',signerIdNumber:'',city:'Lombok Tengah',
       leftSignerName:'',leftSignerTitle:'',leftSignaturePath:'',
       signaturePath:'',stampPath:'',defaultProgramId:'',
@@ -46,6 +47,37 @@ let state={
   evaluations:[],evaluationSubmissions:[]
 };
 let certImages={main:'./assets/logo.png',partner:'',left:'',right:'',stamp:''};
+const storageDataUrlCache=new Map();
+const storageDataUrlPending=new Map();
+async function ensureStorageDataUrl(filePath){
+  if(!filePath)return '';
+  if(filePath.startsWith('data:')||filePath.startsWith('blob:')||filePath.startsWith('./'))return filePath;
+  if(!B?.storageConfigured||isOffline())return '';
+  if(storageDataUrlCache.has(filePath))return storageDataUrlCache.get(filePath);
+  if(storageDataUrlPending.has(filePath))return storageDataUrlPending.get(filePath);
+  const p=(async()=>{
+    try{
+      const url=await B.fileURL(filePath);
+      try{
+        const resp=await fetch(url);
+        if(resp.ok){
+          const blob=await resp.blob();
+          const dUrl=await blobData(blob);
+          storageDataUrlCache.set(filePath,dUrl);
+          return dUrl;
+        }
+      }catch{}
+      storageDataUrlCache.set(filePath,url);
+      return url;
+    }catch{
+      return '';
+    }finally{
+      storageDataUrlPending.delete(filePath);
+    }
+  })();
+  storageDataUrlPending.set(filePath,p);
+  return p;
+}
 
 const isOffline = () => !navigator.onLine;
 const isOfflineSession = () => Boolean(me?.offline || isOffline());
@@ -1957,7 +1989,7 @@ function openOrderPhysicalBookModal(ebookId){
     <p><b>${esc(b.title)}</b><br>Harga Cetak: <b style="color:#087b4b">${money(b.physicalPrice)}</b> / eksemplar</p>
     ${paymentInstructionBox()}
     <form data-form="order-physical-book" data-alkes="${esc(b.physicalAlkesId)}">
-      ${field('Jumlah Eksemplar','qty','number','1','required min="1" max="50" step="1"')}
+      ${field('Jumlah Eksemplar','qty','number','1','required min="1" max="500" step="1"')}
       ${area('Alamat Pengiriman Lengkap & No. WhatsApp','shippingNote',profile?.address||'','required maxlength="500" placeholder="Nama penerima, alamat lengkap, kecamatan, kab/kota, kode pos, No. WA"')}
       ${field('Bukti Pembayaran QRIS / Transfer','proof','file','','required accept="image/jpeg,image/png,image/webp"')}
       ${submit('Kirim Pesanan Buku Fisik','green')}
@@ -2789,6 +2821,20 @@ function formatCompetencyItemsHtml(rawText){
   return `<ol class="cert-comp-list">${lines.map(l=>`<li>${esc(l)}</li>`).join('')}</ol>`;
 }
 
+const CERT_PDF_CHUNK_SIZE=50;
+
+function updateCertSelectionBadge(){
+  const count=document.querySelectorAll('.cert-pick:checked').length;
+  const badge=$('#cert-selected-count');
+  if(badge){
+    badge.textContent=`Terpilih: ${count} peserta`;
+    badge.style.background=count>CERT_PDF_CHUNK_SIZE?'#fef3c7':'#e6efeb';
+    badge.style.color=count>CERT_PDF_CHUNK_SIZE?'#92400e':'#126744';
+  }
+  const warn=$('#cert-chunk-notice');
+  if(warn)warn.hidden=count<=CERT_PDF_CHUNK_SIZE;
+}
+
 function syncCertConfigFormToGenerator(cfgForm){
   const genForm=$('#certificate-form');
   if(!cfgForm || !genForm)return;
@@ -2796,6 +2842,7 @@ function syncCertConfigFormToGenerator(cfgForm){
   const map=[
     ['institutionName','heading'],
     ['subtitle','subtitle'],
+    ['partnerName','partnerName'],
     ['intro','intro'],
     ['city','place'],
     ['bodyTemplate','body'],
@@ -2810,6 +2857,8 @@ function syncCertConfigFormToGenerator(cfgForm){
     const dst=genForm.querySelector(`[name="${dstName}"]`);
     if(dst && val!==null)dst.value=String(val);
   }
+  const photoChk=genForm.querySelector('[name="showPhoto"]');
+  if(photoChk)photoChk.checked=Boolean(fd.get('showParticipantPhoto'));
   const backChk=genForm.querySelector('[name="backEnabled"]');
   if(backChk)backChk.checked=Boolean(fd.get('backEnabled'));
   const backCompVal=fd.get('backCompetencies');
@@ -2838,6 +2887,7 @@ function renderCertificateEditor(){
   const selectedProgId=(certFilterProg!=='ALL'?certFilterProg:'') || cfg.defaultProgramId || state.programs[0]?.id || '';
   const initialBackContent=resolveProgramCompetenciesText(selectedProgId);
   const backEnabledDefault=cfg.backEnabled!==false;
+  const showPhotoDefault=cfg.showParticipantPhoto!==false;
   const yearNow=new Date().getFullYear();
 
   const progSelectOpts=`<option value="">— Pilih Pelatihan Tersedia —</option>`+
@@ -2856,16 +2906,20 @@ function renderCertificateEditor(){
     const title=e.programTitle||prog?.title||'Program';
     const alreadyIssued=state.certificates.some(c=>c.enrollmentId===e.id);
     const scInfo=resolveParticipantScoreAndPredicate(e);
-    return `<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0;cursor:pointer">
-      <div style="display:flex;align-items:center;gap:8px">
+    const hasPhoto=Boolean(u?.photoPath);
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:220px">
         <input type="checkbox" class="cert-pick" value="${esc(e.id)}" ${idx===0?'checked':''}>
         <div>
           <b>${esc(u?.fullTitleName||u?.name||e.userId)}</b> <small class="muted">(${esc(u?.batch||'Tanpa Angkatan')})</small><br>
-          <small>${esc(title)} · Nilai: <b>${scInfo.score!==null?esc(scInfo.score):'-'}</b> (${esc(scInfo.predicate||'Belum ada nilai')})</small>
+          <small>${esc(title)} · Nilai: <b>${scInfo.score!==null?esc(scInfo.score):'-'}</b> (${esc(scInfo.predicate||'Belum ada nilai')}) · <span style="color:${hasPhoto?'#087b4b':'#b45309'};font-weight:700">${hasPhoto?'Pas Foto 3×4 Siap':'Belum Ada Foto'}</span></small>
         </div>
+      </label>
+      <div class="row" style="gap:6px">
+        ${u?`<button type="button" class="button small ghost" style="border:1px solid #cbd5e1;color:#082740" data-action="admin-edit-biodata" data-id="${esc(u.id)}">Biodata / Foto</button>`:''}
+        <span class="status ${alreadyIssued?'approved':'pending'}">${alreadyIssued?'Sudah Terbit':'Belum Terbit'}</span>
       </div>
-      <span class="status ${alreadyIssued?'approved':'pending'}">${alreadyIssued?'Sudah Terbit':'Belum Terbit'}</span>
-    </label>`;
+    </div>`;
   }).join('') : empty('Tidak ada peserta lunas pada filter ini.');
 
   const issuedFiltered=state.certificates.filter(c=>{
@@ -2876,15 +2930,35 @@ function renderCertificateEditor(){
   });
 
   $('#portal-content').innerHTML=`
-    <h2>Generator & Cetak Sertifikat (Bolak-Balik 2 Halaman & 3 Kolom Penandatangan)</h2>
+    <h2>Generator & Cetak Sertifikat (Pas Foto 3×4, Logo Mitra, Bolak-Balik & Cetak Massal)</h2>
 
     <details class="card" style="margin-bottom:16px">
-      <summary style="font-weight:700;cursor:pointer">Konfigurasi Sertifikat Terpadu (Penandatangan Kiri & Kanan, TTD, Stempel, Kompetensi Bolak-Balik & Multi-Kode)</summary>
+      <summary style="font-weight:700;cursor:pointer">Konfigurasi Sertifikat Terpadu (Mitra, Pas Foto 3×4, Penandatangan Kiri & Kanan, Stempel, Bolak-Balik & Multi-Kode)</summary>
       <form id="cert-config-form" data-form="save-cert-config" style="margin-top:12px">
         <div class="grid">
           ${field('Nama Institusi Tersimpan','institutionName','text',cfg.institutionName||'HAURA INSTITUTE','maxlength="120"')}
           ${field('Subjudul Institusi Tersimpan','subtitle','text',cfg.subtitle||'Center of Medical Excellence','maxlength="120"')}
         </div>
+
+        <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin:10px 0">
+          <b style="color:#082740;font-size:13.5px">Identitas & Logo Institusi Mitra Tersimpan (Opsional)</b>
+          <div class="grid" style="margin-top:8px">
+            ${field('Nama Institusi / Organisasi Mitra Tersimpan','partnerName','text',cfg.partnerName||'','maxlength="140" placeholder="Contoh: DPD PPNI Lombok Tengah / RSUD Provinsi NTB"')}
+            <div class="field">
+              <label for="cfg-partner-logo-file">Upload Gambar Logo Mitra Tersimpan</label>
+              <input id="cfg-partner-logo-file" name="partnerLogoFile" type="file" accept="image/jpeg,image/png,image/webp">
+              <div class="sign-preview-box" style="margin-top:6px">
+                ${cfg.partnerLogoPath?`<img src="./assets/logo.png" data-file="${esc(cfg.partnerLogoPath)}" alt="Logo Mitra">`:'<span class="muted">Belum ada logo mitra tersimpan</span>'}
+              </div>
+              ${cfg.partnerLogoPath?`<button type="button" class="button small danger" data-action="remove-partner-logo" style="margin-top:6px">Hapus Logo Mitra</button>`:''}
+            </div>
+          </div>
+          <label class="check-label" style="margin-top:4px;cursor:pointer">
+            <input type="checkbox" name="showParticipantPhoto" ${showPhotoDefault?'checked':''}>
+            <span><b>Tampilkan Kotak Pas Foto 3×4 Berbingkai di Sisi Kiri Nama Peserta</b> (diambil otomatis dari foto Biodata / ID Card peserta)</span>
+          </label>
+        </div>
+
         <div class="grid">
           ${field('Kalimat Pembuka Default','intro','text',cfg.intro||'Diberikan kepada:','maxlength="150"')}
           ${field('Kota Penerbitan Default','city','text',cfg.city||'Lombok Tengah','maxlength="100"')}
@@ -2978,13 +3052,17 @@ function renderCertificateEditor(){
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:end">
         <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-prog">Filter Program</label><select id="cert-filter-prog">${progFilterOpts}</select></div>
         <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-batch">Filter Angkatan / Kelas</label><select id="cert-filter-batch">${batchOpts}</select></div>
-        <div class="row" style="gap:6px;flex-wrap:wrap">
+        <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+          <span id="cert-selected-count" class="pill">Terpilih: ${filteredPaid.length?1:0} peserta</span>
           <button type="button" class="button small" data-action="cert-select-all">Pilih Semua (${filteredPaid.length})</button>
           <button type="button" class="button small ghost" data-action="cert-unselect-all">Batal Pilih</button>
           <button type="button" class="button small green" data-action="direct-download-selected-certs">↓ Unduh PDF Peserta Tercentang</button>
         </div>
       </div>
-      <div style="max-height:220px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;margin-top:10px;background:#fff">
+      <div id="cert-chunk-notice" class="notice" style="border-radius:8px;margin-top:10px;font-size:12.5px" hidden>
+        <b>Mode Cetak Massal (&gt; 50 Peserta):</b> Sistem mendukung cetak tanpa batas jumlah peserta dan otomatis membagi file unduhan per <b>50 sertifikat</b> per PDF agar ringan, cepat, dan tidak gagal di memori perangkat.
+      </div>
+      <div style="max-height:240px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;margin-top:10px;background:#fff">
         ${candidateRows}
       </div>
     </div>
@@ -3000,6 +3078,15 @@ function renderCertificateEditor(){
         </div>
         ${field('Nama Institusi','heading','text',cfg.institutionName||'HAURA INSTITUTE','required maxlength="80"')}
         ${field('Subjudul','subtitle','text',cfg.subtitle||'Center of Medical Excellence','maxlength="100"')}
+        ${field('Nama Mitra (opsional)','partnerName','text',cfg.partnerName||'','maxlength="140" placeholder="Nama institusi / organisasi mitra"')}
+        ${field('Logo Mitra (opsional)','partner','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="partner"')}
+        ${field('Logo Utama','main','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="main"')}
+        <div class="field" style="background:#f8fafc;border:1px solid #e2e8f0;padding:8px 10px;border-radius:8px">
+          <label class="check-label" style="cursor:pointer;margin:0">
+            <input type="checkbox" id="cert-show-photo" name="showPhoto" ${showPhotoDefault?'checked':''}>
+            <span><b>Tampilkan Pas Foto 3×4 Berbingkai</b> (otomatis dari Biodata / ID Card peserta)</span>
+          </label>
+        </div>
         ${field('Kalimat Pembuka','intro','text',cfg.intro||'Diberikan kepada:','maxlength="150"')}
         ${field('Redaksi / Isi Teks Sertifikat (Dapat Diubah Manual)','body','text',cfg.bodyTemplate||'Atas partisipasinya dalam program pelatihan:','maxlength="300"')}
         <div class="field">
@@ -3014,8 +3101,6 @@ function renderCertificateEditor(){
         </div>
         ${field('Tempat','place','text',cfg.city||'Lombok Tengah','maxlength="60"')}
         ${field('Tanggal Terbit','issued','date',new Date().toISOString().slice(0,10),'required')}
-        ${field('Logo Utama','main','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="main"')}
-        ${field('Logo Mitra (opsional)','partner','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="partner"')}
         ${field('Nama Penandatangan Kiri','leftName','text',cfg.leftSignerName||'','maxlength="100" placeholder="Contoh: Ns. Ahmad Fudhali, S.Kep.M.Tr.Kep."')}
         ${field('Jabatan Kiri','leftTitle','text',cfg.leftSignerTitle||'','maxlength="100" placeholder="Contoh: Master of Trainer"')}
         ${field('Tanda Tangan Kiri','left','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="left"')}
@@ -3070,29 +3155,26 @@ function renderCertificateEditor(){
   `;
 
   (async()=>{
-    const cfgPath=state.cms?.certConfig?.signaturePath;
-    if(cfgPath && !certImages.right && B?.storageConfigured && !isOffline()){
-      try{
-        certImages.right=await B.fileURL(cfgPath);
-        updateCertificate();
-      }catch{}
+    const cfgLatest=state.cms?.certConfig||{};
+    if(cfgLatest.partnerLogoPath && !certImages.partner){
+      const d=await ensureStorageDataUrl(cfgLatest.partnerLogoPath);
+      if(d){certImages.partner=d;updateCertificate();}
     }
-    const leftCfgPath=state.cms?.certConfig?.leftSignaturePath;
-    if(leftCfgPath && !certImages.left && B?.storageConfigured && !isOffline()){
-      try{
-        certImages.left=await B.fileURL(leftCfgPath);
-        updateCertificate();
-      }catch{}
+    if(cfgLatest.signaturePath && !certImages.right){
+      const d=await ensureStorageDataUrl(cfgLatest.signaturePath);
+      if(d){certImages.right=d;updateCertificate();}
     }
-    const stampPath=state.cms?.certConfig?.stampPath;
-    if(stampPath && !certImages.stamp && B?.storageConfigured && !isOffline()){
-      try{
-        certImages.stamp=await B.fileURL(stampPath);
-        updateCertificate();
-      }catch{}
+    if(cfgLatest.leftSignaturePath && !certImages.left){
+      const d=await ensureStorageDataUrl(cfgLatest.leftSignaturePath);
+      if(d){certImages.left=d;updateCertificate();}
+    }
+    if(cfgLatest.stampPath && !certImages.stamp){
+      const d=await ensureStorageDataUrl(cfgLatest.stampPath);
+      if(d){certImages.stamp=d;updateCertificate();}
     }
   })();
 
+  updateCertSelectionBadge();
   updateCertificate();
 }
 
@@ -3102,6 +3184,8 @@ function certificateData(){
   const obj=Object.fromEntries(new FormData(f));
   const backChk=f.querySelector('[name="backEnabled"]');
   if(backChk)obj.backEnabled=backChk.checked?'on':'';
+  const photoChk=f.querySelector('[name="showPhoto"]');
+  if(photoChk)obj.showPhoto=photoChk.checked?'on':'';
   return obj;
 }
 
@@ -3120,7 +3204,7 @@ function resolveCertificateCourseTitle(c, enr, prog){
   return enr?.programTitle || prog?.title || 'Nama Program Pelatihan';
 }
 
-function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=null){
+function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=null, overrideOpts=null){
   const el=$('#certificate-preview');if(!el)return;
   const c=certificateData();
   const cfg=state.cms?.certConfig||{};
@@ -3143,6 +3227,62 @@ function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=n
   const instSub=String(c.subtitle||cfg.subtitle||'Center of Medical Excellence').trim();
   const introText=String(c.intro||cfg.intro||'Diberikan kepada:').trim();
   const bodyText=String(c.body||cfg.bodyTemplate||'Atas partisipasinya dalam program pelatihan:').trim();
+
+  const partnerName=String((overrideOpts?.partnerName!==undefined ? overrideOpts.partnerName : (c.partnerName!==undefined ? c.partnerName : cfg.partnerName))||'').trim();
+  const partnerLogoSrc=overrideOpts?.partnerLogoSrc!==undefined ? overrideOpts.partnerLogoSrc : certImages.partner;
+  const hasPartner=Boolean(partnerLogoSrc || partnerName);
+
+  const showPhoto=overrideOpts?.showPhoto!==undefined
+    ? Boolean(overrideOpts.showPhoto)
+    : ($('#certificate-form') ? Boolean(c.showPhoto) : (cfg.showParticipantPhoto!==false));
+  const userPhotoPath=u?.photoPath || overrideEnr?.photoPath || '';
+  const cachedPhotoSrc=userPhotoPath ? (storageDataUrlCache.get(userPhotoPath)||'') : '';
+  if(showPhoto && userPhotoPath && !cachedPhotoSrc && !isOffline()){
+    ensureStorageDataUrl(userPhotoPath).then(dUrl=>{
+      if(dUrl)updateCertificate(overrideEnr, overrideSerial, overrideBack, overrideOpts);
+    });
+  }
+
+  const photoFrameHtml=showPhoto ? (
+    cachedPhotoSrc
+      ? `<div class="cert-photo-frame" style="width:84px;height:112px;padding:3px;background:#ffffff;border:2px solid #082740;box-shadow:0 3px 10px rgba(8,39,64,.16);border-radius:4px;flex-shrink:0;box-sizing:border-box">
+          <div style="width:100%;height:100%;border:1px solid #c5a059;box-sizing:border-box;overflow:hidden;border-radius:2px;background:#f1f5f9">
+            <img src="${esc(cachedPhotoSrc)}" alt="Pas Foto 3x4" style="width:100%;height:100%;object-fit:cover;object-position:center top;display:block">
+          </div>
+        </div>`
+      : `<div class="cert-photo-frame" style="width:84px;height:112px;padding:3px;background:#ffffff;border:2px solid #082740;box-shadow:0 3px 10px rgba(8,39,64,.10);border-radius:4px;flex-shrink:0;box-sizing:border-box">
+          <div style="width:100%;height:100%;border:1px dashed #94a3b8;box-sizing:border-box;border-radius:2px;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#64748b;font-size:9px;font-weight:700;line-height:1.3;text-align:center;padding:4px">
+            <span>PAS FOTO</span>
+            <span>3 × 4</span>
+          </div>
+        </div>`
+  ) : '';
+
+  const headerHtml=hasPartner ? `
+    <div style="width:100%;display:flex;align-items:center;justify-content:center;gap:18px;padding:0 10px">
+      <div style="display:flex;align-items:center;gap:12px;text-align:left;max-width:440px">
+        <img src="${esc(certImages.main)}" alt="Logo Utama" style="height:60px;max-width:110px;object-fit:contain;flex-shrink:0">
+        <div style="min-width:0">
+          <h2 style="margin:0;font-size:21px;letter-spacing:.9px;color:#082740;line-height:1.15">${esc(instName)}</h2>
+          <span class="cert-sub" style="display:block;margin-top:2px;font-size:11px;letter-spacing:.8px;color:#087b4b;font-weight:700">${esc(instSub)}</span>
+        </div>
+      </div>
+      <div style="width:1.5px;height:52px;background:#cbd5e1;flex-shrink:0"></div>
+      <div style="display:flex;align-items:center;gap:11px;text-align:left;max-width:340px">
+        ${partnerLogoSrc?`<img src="${esc(partnerLogoSrc)}" alt="Logo Mitra" style="height:56px;max-width:110px;object-fit:contain;flex-shrink:0">`:''}
+        <div style="min-width:0">
+          <div style="font-size:9px;font-weight:800;letter-spacing:1px;color:#8f7427;text-transform:uppercase">Mitra Penyelenggara</div>
+          <div style="font-size:14.5px;font-weight:800;color:#082740;line-height:1.2;margin-top:2px">${esc(partnerName||'Institusi Mitra')}</div>
+        </div>
+      </div>
+    </div>
+  ` : `
+    <div style="width:100%">
+      <div class="cert-logos"><img src="${esc(certImages.main)}" alt="Logo"></div>
+      <h2 style="margin:6px 0 2px;font-size:26px;letter-spacing:1.2px;color:#082740">${esc(instName)}</h2>
+      <span class="cert-sub" style="font-size:12px;letter-spacing:1px;color:#087b4b;font-weight:700">${esc(instSub)}</span>
+    </div>
+  `;
 
   const leftSignerName=String((c.leftName!==undefined && c.leftName!=='' ? c.leftName : cfg.leftSignerName)||'').trim();
   const leftSignerTitle=String((c.leftTitle!==undefined && c.leftTitle!=='' ? c.leftTitle : cfg.leftSignerTitle)||'').trim();
@@ -3183,18 +3323,19 @@ function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=n
   `;
 
   el.innerHTML=`
-    <div style="width:100%">
-      <div class="cert-logos"><img src="${esc(certImages.main)}" alt="Logo">${certImages.partner?`<img src="${esc(certImages.partner)}" alt="Mitra">`:''}</div>
-      <h2 style="margin:6px 0 2px;font-size:26px;letter-spacing:1.2px;color:#082740">${esc(instName)}</h2>
-      <span class="cert-sub" style="font-size:12px;letter-spacing:1px;color:#087b4b;font-weight:700">${esc(instSub)}</span>
-    </div>
-    <div style="width:100%;max-width:880px">
-      <p style="margin:4px 0;font-size:13.5px;color:#475569">${esc(introText)}</p>
-      <h3 style="margin:6px 0;font-size:27px;color:#082740;font-weight:800;line-height:1.2">${esc(u?.fullTitleName||u?.name||'Nama Peserta')}</h3>
-      <p style="margin:2px 0 8px;font-size:13.5px;color:#334155;font-weight:600">${esc(u?.institution||'Instansi Peserta')}</p>
-      <p style="margin:6px 0;font-size:13.5px;color:#334155">${esc(bodyText)}</p>
-      <div class="cert-course" style="font-size:19px;font-weight:800;color:#082740;margin:8px 0 6px">${esc(courseName)}</div>
-      <div class="cert-predicate" style="display:inline-block;background:#f0fdf4;border:1px solid #86efac;color:#065f46;padding:4px 14px;border-radius:999px;font-size:13px;font-weight:700">Predikat: ${esc(predicateLabel)}${scoreInfo.score!==null?` (Nilai: ${esc(scoreInfo.score)})`:''}</div>
+    ${headerHtml}
+    <div style="width:100%;max-width:880px;margin:0 auto">
+      <div style="display:flex;align-items:center;justify-content:center;gap:18px;margin:2px auto 6px;max-width:850px">
+        ${photoFrameHtml}
+        <div style="text-align:${photoFrameHtml?'left':'center'};min-width:0;${photoFrameHtml?'max-width:690px':''}">
+          <p style="margin:0 0 2px;font-size:13px;color:#475569">${esc(introText)}</p>
+          <h3 style="margin:2px 0 4px;font-size:25px;color:#082740;font-weight:800;line-height:1.18;max-width:100%;border-bottom:1.5px solid #082740;padding-bottom:5px">${esc(u?.fullTitleName||u?.name||'Nama Peserta')}</h3>
+          <p style="margin:0;font-size:13.5px;color:#334155;font-weight:600">${esc(u?.institution||'Instansi Peserta')}</p>
+        </div>
+      </div>
+      <p style="margin:4px 0;font-size:13px;color:#334155">${esc(bodyText)}</p>
+      <div class="cert-course" style="font-size:18.5px;font-weight:800;color:#082740;margin:5px 0 5px">${esc(courseName)}</div>
+      <div class="cert-predicate" style="display:inline-block;background:#f0fdf4;border:1px solid #86efac;color:#065f46;padding:4px 14px;border-radius:999px;font-size:12.5px;font-weight:700">Predikat: ${esc(predicateLabel)}${scoreInfo.score!==null?` (Nilai: ${esc(scoreInfo.score)})`:''}</div>
     </div>
     <div style="width:100%">
       <div class="cert-bottom-grid">
@@ -3202,7 +3343,7 @@ function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=n
         ${centerQrHtml}
         ${rightColHtml}
       </div>
-      <p class="cert-meta" style="margin:6px 0 0;font-size:10px;color:#64748b">No. ${esc(serial)} · ${esc(instName)}</p>
+      <p class="cert-meta" style="margin:5px 0 0;font-size:10px;color:#64748b">No. ${esc(serial)} · ${esc(instName)}${partnerName?` × ${esc(partnerName)}`:''}</p>
     </div>
   `;
 
@@ -3220,12 +3361,19 @@ function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=n
           ? String(c.backContent)
           : resolveProgramCompetenciesText(activeProgId));
 
+    const backPhotoThumb=showPhoto && cachedPhotoSrc
+      ? `<div style="width:45px;height:60px;padding:2px;background:#fff;border:1.5px solid #082740;border-radius:3px;flex-shrink:0;box-sizing:border-box">
+          <img src="${esc(cachedPhotoSrc)}" alt="Pas Foto" style="width:100%;height:100%;object-fit:cover;object-position:center top;display:block">
+        </div>`
+      : '';
+
     backEl.innerHTML=`
       <div class="cert-back-header">
         <div style="display:flex;align-items:center;gap:12px">
-          <img src="${esc(certImages.main)}" alt="Logo" style="width:52px;height:52px;object-fit:contain">
+          <img src="${esc(certImages.main)}" alt="Logo" style="width:48px;height:48px;object-fit:contain">
+          ${partnerLogoSrc?`<img src="${esc(partnerLogoSrc)}" alt="Logo Mitra" style="width:46px;height:46px;object-fit:contain">`:''}
           <div>
-            <div style="font-size:11px;font-weight:800;letter-spacing:.8px;color:#087b4b">${esc(instName)}</div>
+            <div style="font-size:11px;font-weight:800;letter-spacing:.8px;color:#087b4b">${esc(instName)}${partnerName?` × ${esc(partnerName)}`:''}</div>
             <h3 style="margin:2px 0;font-size:18px;color:#082740;letter-spacing:.4px">${esc(backTitle)}</h3>
             <div style="font-size:11.5px;color:#475569">${esc(backSubtitle)}</div>
           </div>
@@ -3236,11 +3384,14 @@ function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=n
         </div>
       </div>
 
-      <div class="cert-back-identity">
-        <div><span style="color:#64748b">Nama Peserta:</span> <b>${esc(u?.fullTitleName||u?.name||'Nama Peserta')}</b></div>
-        <div><span style="color:#64748b">Program Pelatihan:</span> <b>${esc(courseName)}</b></div>
-        <div><span style="color:#64748b">Instansi Asal:</span> <b>${esc(u?.institution||'Instansi Peserta')}</b></div>
-        <div><span style="color:#64748b">Hasil Evaluasi:</span> <b>${esc(predicateLabel)}${scoreInfo.score!==null?` (${esc(scoreInfo.score)})`:''}</b></div>
+      <div class="cert-back-identity" style="display:flex;align-items:center;gap:12px">
+        ${backPhotoThumb}
+        <div style="flex:1;display:grid;grid-template-columns:1fr 1fr;gap:4px 14px">
+          <div><span style="color:#64748b">Nama Peserta:</span> <b>${esc(u?.fullTitleName||u?.name||'Nama Peserta')}</b></div>
+          <div><span style="color:#64748b">Program Pelatihan:</span> <b>${esc(courseName)}</b></div>
+          <div><span style="color:#64748b">Instansi Asal:</span> <b>${esc(u?.institution||'Instansi Peserta')}</b></div>
+          <div><span style="color:#64748b">Hasil Evaluasi:</span> <b>${esc(predicateLabel)}${scoreInfo.score!==null?` (${esc(scoreInfo.score)})`:''}</b></div>
+        </div>
       </div>
 
       <div class="cert-back-body">
@@ -3275,7 +3426,7 @@ async function captureCertificateNode(node){
   const {html2canvas}=await import('../vendor/pdf.js');
   await document.fonts.ready;
   await Promise.all([...node.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));
-  return html2canvas(node,{scale:2,backgroundColor:'#fff',useCORS:false,logging:false,windowWidth:1500});
+  return html2canvas(node,{scale:2,backgroundColor:'#fff',useCORS:true,logging:false,windowWidth:1500});
 }
 
 async function captureCertificate(){
@@ -4548,42 +4699,69 @@ async function doAction(action,el){
   if(action==='older-chat'){member();messageLimit+=100;watchMessages();return;}
   if(action==='sbar'){member();return sbarForm();}
 
-  if(action==='cert-select-all'){document.querySelectorAll('.cert-pick').forEach(cb=>cb.checked=true);updateCertificate();return;}
-  if(action==='cert-unselect-all'){document.querySelectorAll('.cert-pick').forEach(cb=>cb.checked=false);updateCertificate();return;}
+  if(action==='remove-partner-logo'){
+    adminOnly();
+    const prevCfg=state.cms?.certConfig||{};
+    if(prevCfg.partnerLogoPath)await B.removeFile(prevCfg.partnerLogoPath).catch(()=>{});
+    certImages.partner='';
+    state.cms={...state.cms,certConfig:{...prevCfg,partnerLogoPath:''}};
+    await B.saveCMS(state.cms);
+    renderCertificateEditor();
+    return toast('Logo mitra dihapus.');
+  }
+  if(action==='cert-select-all'){document.querySelectorAll('.cert-pick').forEach(cb=>cb.checked=true);updateCertSelectionBadge();updateCertificate();return;}
+  if(action==='cert-unselect-all'){document.querySelectorAll('.cert-pick').forEach(cb=>cb.checked=false);updateCertSelectionBadge();updateCertificate();return;}
   if(action==='direct-download-selected-certs'){
     adminOnly();
     const pickedIds=[...document.querySelectorAll('.cert-pick:checked')].map(cb=>cb.value);
     if(!pickedIds.length)throw new Error('Centang minimal satu peserta terlebih dahulu.');
     const c=certificateData();
     const includeBack=isBackPageEnabled(c);
+    const totalChunks=Math.ceil(pickedIds.length/CERT_PDF_CHUNK_SIZE);
     setBuffering(true, `Menyiapkan ${pickedIds.length} sertifikat${includeBack?' (bolak-balik 2 halaman)':''} PDF…`);
     try{
       const {jsPDF}=await import('../vendor/pdf.js');
-      const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
-      let pageCount=0;
-      for(let i=0;i<pickedIds.length;i++){
-        const enr=state.enrollments.find(e=>e.id===pickedIds[i]);
-        if(!enr)continue;
-        const existingCert=state.certificates.find(x=>x.enrollmentId===enr.id);
-        const serial=existingCert?.serial || nextAutoSerial(i, enr.programId||c.programSelectId||'');
-        setBuffering(true, `Merender sertifikat ${i+1} / ${pickedIds.length} (${serial})…`);
-        updateCertificate(enr, serial);
-        const canvasFront=await captureCertificate();
-        if(pageCount>0)pdf.addPage('a4','landscape');
-        pdf.addImage(canvasFront.toDataURL('image/jpeg',.94),'JPEG',0,0,297,210);
-        pageCount++;
-        if(includeBack){
-          const canvasBack=await captureCertificateBack();
-          if(canvasBack){
-            pdf.addPage('a4','landscape');
-            pdf.addImage(canvasBack.toDataURL('image/jpeg',.94),'JPEG',0,0,297,210);
-            pageCount++;
+      let totalPages=0;
+      const dateStamp=new Date().toISOString().slice(0,10);
+      for(let chunkIdx=0;chunkIdx<totalChunks;chunkIdx++){
+        const start=chunkIdx*CERT_PDF_CHUNK_SIZE;
+        const chunkIds=pickedIds.slice(start,start+CERT_PDF_CHUNK_SIZE);
+        const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+        let pageCount=0;
+        for(let j=0;j<chunkIds.length;j++){
+          const globalIdx=start+j;
+          const enr=state.enrollments.find(e=>e.id===chunkIds[j]);
+          if(!enr)continue;
+          const u=state.users.find(x=>x.id===enr.userId);
+          if(u?.photoPath)await ensureStorageDataUrl(u.photoPath);
+          const existingCert=state.certificates.find(x=>x.enrollmentId===enr.id);
+          const serial=existingCert?.serial || nextAutoSerial(globalIdx, enr.programId||c.programSelectId||'');
+          setBuffering(true, `Merender sertifikat ${globalIdx+1} / ${pickedIds.length} (${serial})${totalChunks>1?` · Bagian ${chunkIdx+1}/${totalChunks}`:''}…`);
+          updateCertificate(enr, serial);
+          const canvasFront=await captureCertificate();
+          if(pageCount>0)pdf.addPage('a4','landscape');
+          pdf.addImage(canvasFront.toDataURL('image/jpeg',.94),'JPEG',0,0,297,210);
+          pageCount++;
+          totalPages++;
+          if(includeBack){
+            const canvasBack=await captureCertificateBack();
+            if(canvasBack){
+              pdf.addPage('a4','landscape');
+              pdf.addImage(canvasBack.toDataURL('image/jpeg',.94),'JPEG',0,0,297,210);
+              pageCount++;
+              totalPages++;
+            }
           }
+          if((j+1)%10===0)await new Promise(r=>setTimeout(r,20));
+        }
+        if(pageCount>0){
+          const suffix=totalChunks>1?`_Bagian_${chunkIdx+1}_dari_${totalChunks}`:'';
+          pdf.save(`Sertifikat_Haura_${dateStamp}${suffix}.pdf`);
+          await new Promise(r=>setTimeout(r,60));
         }
       }
-      pdf.save(`Sertifikat_Haura_${new Date().toISOString().slice(0,10)}.pdf`);
       updateCertificate();
-      return toast(`${pickedIds.length} sertifikat (${pageCount} halaman PDF) berhasil diunduh.`);
+      return toast(`${pickedIds.length} sertifikat (${totalPages} halaman${totalChunks>1?`, ${totalChunks} file PDF`:''}) berhasil diunduh.`);
     }finally{
       setBuffering(false);
     }
@@ -4615,6 +4793,10 @@ async function doAction(action,el){
   if(action==='preview-pdf'){
     const includeBack=isBackPageEnabled();
     toast(includeBack?'Menyiapkan PDF 2 halaman (Depan & Belakang)…':'Menyiapkan PDF 1 halaman…');
+    const checkedEl=document.querySelector('.cert-pick:checked');
+    const enr=checkedEl?state.enrollments.find(e=>e.id===checkedEl.value):null;
+    const u=enr?state.users.find(x=>x.id===enr.userId):null;
+    if(u?.photoPath)await ensureStorageDataUrl(u.photoPath);
     updateCertificate();
     const frontCanvas=await captureCertificate();
     const backCanvas=includeBack ? await captureCertificateBack() : null;
@@ -4649,14 +4831,19 @@ async function doAction(action,el){
       }
       try{
         const cfg=state.cms?.certConfig||{};
-        if(cfg.signaturePath && !certImages.right && !isOffline()){ try{ certImages.right=await B.fileURL(cfg.signaturePath); }catch{} }
-        if(cfg.leftSignaturePath && !certImages.left && !isOffline()){ try{ certImages.left=await B.fileURL(cfg.leftSignaturePath); }catch{} }
-        if(cfg.stampPath && !certImages.stamp && !isOffline()){ try{ certImages.stamp=await B.fileURL(cfg.stampPath); }catch{} }
+        const u=state.users.find(x=>x.id===cert.userId) || profile;
+        if(u?.photoPath)await ensureStorageDataUrl(u.photoPath);
+        const pLogoPath=cert.partnerLogoPath || cfg.partnerLogoPath;
+        const pLogoSrc=pLogoPath ? await ensureStorageDataUrl(pLogoPath) : certImages.partner;
+        if(cfg.signaturePath && !certImages.right){ const d=await ensureStorageDataUrl(cfg.signaturePath); if(d)certImages.right=d; }
+        if(cfg.leftSignaturePath && !certImages.left){ const d=await ensureStorageDataUrl(cfg.leftSignaturePath); if(d)certImages.left=d; }
+        if(cfg.stampPath && !certImages.stamp){ const d=await ensureStorageDataUrl(cfg.stampPath); if(d)certImages.stamp=d; }
         const hasBack=Boolean(cert.backEnabled || cert.backContent || cfg.backEnabled!==false);
         updateCertificate(
-          {userId:cert.userId,programId:cert.programId,programTitle:cert.title,predicate:cert.predicate,score:cert.score},
+          {userId:cert.userId,programId:cert.programId,programTitle:cert.title,predicate:cert.predicate,score:cert.score,photoPath:u?.photoPath||cert.photoPath||''},
           cert.serial,
-          {enabled:hasBack,title:cert.backTitle||cfg.backTitle,content:cert.backContent||resolveProgramCompetenciesText(cert.programId||'')}
+          {enabled:hasBack,title:cert.backTitle||cfg.backTitle,content:cert.backContent||resolveProgramCompetenciesText(cert.programId||'')},
+          {partnerName:cert.partnerName!==undefined?cert.partnerName:cfg.partnerName,partnerLogoSrc:pLogoSrc,showPhoto:cert.showPhoto!==undefined?cert.showPhoto:(cfg.showParticipantPhoto!==false)}
         );
         const frontCanvas=await captureCertificate();
         const backCanvas=hasBack ? await captureCertificateBack() : null;
@@ -4687,13 +4874,18 @@ async function doAction(action,el){
     const cert=state.certificates.find(x=>x.id===el.dataset.id);
     if(!cert)throw new Error('Sertifikat tidak ditemukan.');
     const u=state.users.find(x=>x.id===cert.userId);
+    if(u?.photoPath)await ensureStorageDataUrl(u.photoPath);
+    const cfg=state.cms?.certConfig||{};
+    const pLogoPath=cert.partnerLogoPath || cfg.partnerLogoPath;
+    const pLogoSrc=pLogoPath ? await ensureStorageDataUrl(pLogoPath) : certImages.partner;
     const enr=state.enrollments.find(e=>e.id===cert.enrollmentId);
     const hasBack=Boolean(cert.backEnabled || cert.backContent || cert.backImagePath || isBackPageEnabled());
     toast(hasBack?'Menyiapkan PDF sertifikat 2 halaman (Depan & Belakang)…':'Menyiapkan PDF sertifikat…');
     updateCertificate(
-      enr||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,predicate:cert.predicate,score:cert.score},
+      enr||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,predicate:cert.predicate,score:cert.score,photoPath:u?.photoPath||cert.photoPath||''},
       cert.serial,
-      {enabled:hasBack,title:cert.backTitle,content:cert.backContent}
+      {enabled:hasBack,title:cert.backTitle,content:cert.backContent},
+      {partnerName:cert.partnerName!==undefined?cert.partnerName:cfg.partnerName,partnerLogoSrc:pLogoSrc,showPhoto:cert.showPhoto!==undefined?cert.showPhoto:(cfg.showParticipantPhoto!==false)}
     );
     const frontCanvas=await captureCertificate();
     const backCanvas=hasBack ? await captureCertificateBack() : null;
@@ -4709,32 +4901,62 @@ async function doAction(action,el){
     adminOnly();
     const ids=[...document.querySelectorAll('.issued-pick:checked')].map(cb=>cb.value);
     if(!ids.length)throw new Error('Centang minimal satu sertifikat yang sudah terbit.');
-    toast(`Menyiapkan ${ids.length} sertifikat dalam 1 file PDF…`);
-    const {jsPDF}=await import('../vendor/pdf.js');
-    const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
-    let pageCount=0;
-    for(let i=0;i<ids.length;i++){
-      const cert=state.certificates.find(x=>x.id===ids[i]);
-      if(!cert)continue;
-      const enr=state.enrollments.find(e=>e.id===cert.enrollmentId)||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,predicate:cert.predicate,score:cert.score};
-      const hasBack=Boolean(cert.backEnabled || cert.backContent || cert.backImagePath || isBackPageEnabled());
-      updateCertificate(enr, cert.serial, {enabled:hasBack,title:cert.backTitle,content:cert.backContent});
-      const frontCanvas=await captureCertificate();
-      if(pageCount>0)pdf.addPage('a4','landscape');
-      pdf.addImage(frontCanvas.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
-      pageCount++;
-      if(hasBack){
-        const backCanvas=await captureCertificateBack();
-        if(backCanvas){
-          pdf.addPage('a4','landscape');
-          pdf.addImage(backCanvas.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
+    const totalChunks=Math.ceil(ids.length/CERT_PDF_CHUNK_SIZE);
+    setBuffering(true, `Menyiapkan ${ids.length} sertifikat PDF…`);
+    try{
+      const {jsPDF}=await import('../vendor/pdf.js');
+      const cfg=state.cms?.certConfig||{};
+      const dateStamp=new Date().toISOString().slice(0,10);
+      let totalPages=0;
+      for(let chunkIdx=0;chunkIdx<totalChunks;chunkIdx++){
+        const start=chunkIdx*CERT_PDF_CHUNK_SIZE;
+        const chunkIds=ids.slice(start,start+CERT_PDF_CHUNK_SIZE);
+        const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+        let pageCount=0;
+        for(let j=0;j<chunkIds.length;j++){
+          const globalIdx=start+j;
+          const cert=state.certificates.find(x=>x.id===chunkIds[j]);
+          if(!cert)continue;
+          const u=state.users.find(x=>x.id===cert.userId);
+          if(u?.photoPath)await ensureStorageDataUrl(u.photoPath);
+          const pLogoPath=cert.partnerLogoPath || cfg.partnerLogoPath;
+          const pLogoSrc=pLogoPath ? await ensureStorageDataUrl(pLogoPath) : certImages.partner;
+          setBuffering(true, `Mencetak sertifikat ${globalIdx+1} / ${ids.length} (${cert.serial})${totalChunks>1?` · Bagian ${chunkIdx+1}/${totalChunks}`:''}…`);
+          const enr=state.enrollments.find(e=>e.id===cert.enrollmentId)||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,predicate:cert.predicate,score:cert.score,photoPath:u?.photoPath||cert.photoPath||''};
+          const hasBack=Boolean(cert.backEnabled || cert.backContent || cert.backImagePath || isBackPageEnabled());
+          updateCertificate(
+            enr,
+            cert.serial,
+            {enabled:hasBack,title:cert.backTitle,content:cert.backContent},
+            {partnerName:cert.partnerName!==undefined?cert.partnerName:cfg.partnerName,partnerLogoSrc:pLogoSrc,showPhoto:cert.showPhoto!==undefined?cert.showPhoto:(cfg.showParticipantPhoto!==false)}
+          );
+          const frontCanvas=await captureCertificate();
+          if(pageCount>0)pdf.addPage('a4','landscape');
+          pdf.addImage(frontCanvas.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
           pageCount++;
+          totalPages++;
+          if(hasBack){
+            const backCanvas=await captureCertificateBack();
+            if(backCanvas){
+              pdf.addPage('a4','landscape');
+              pdf.addImage(backCanvas.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
+              pageCount++;
+              totalPages++;
+            }
+          }
+          if((j+1)%10===0)await new Promise(r=>setTimeout(r,20));
+        }
+        if(pageCount>0){
+          const suffix=totalChunks>1?`_Bagian_${chunkIdx+1}_dari_${totalChunks}`:'';
+          pdf.save(`Sertifikat_Terpilih_${dateStamp}${suffix}.pdf`);
+          await new Promise(r=>setTimeout(r,60));
         }
       }
+      updateCertificate();
+      return toast(`${ids.length} sertifikat (${totalPages} halaman${totalChunks>1?`, ${totalChunks} file PDF`:''}) berhasil diunduh.`);
+    }finally{
+      setBuffering(false);
     }
-    pdf.save(`Sertifikat_Terpilih_${new Date().toISOString().slice(0,10)}.pdf`);
-    updateCertificate();
-    return;
   }
 }
 
@@ -4767,8 +4989,12 @@ async function submitForm(form,data){
     const photoFile=data.get('photo');
     if(photoFile && photoFile.size>0){
       const up=await B.uploadFile(`avatars/${targetUid}/${uid()}`,photoFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(photoPath)await B.removeFile(photoPath).catch(()=>{});
+      if(photoPath){
+        storageDataUrlCache.delete(photoPath);
+        await B.removeFile(photoPath).catch(()=>{});
+      }
       photoPath=up.path;
+      await ensureStorageDataUrl(photoPath).catch(()=>{});
     }
     const payload={
       name:String(data.get('name')||'').trim(),
@@ -5201,29 +5427,49 @@ async function submitForm(form,data){
 if(kind==='save-cert-config'){
     adminOnly();
     const prevCfg=state.cms?.certConfig||{};
+    let partnerLogoPath=prevCfg.partnerLogoPath||'';
     let signaturePath=prevCfg.signaturePath||'';
     let leftSignaturePath=prevCfg.leftSignaturePath||'';
     let stampPath=prevCfg.stampPath||'';
+    const partnerLogoFile=data.get('partnerLogoFile');
+    if(partnerLogoFile && partnerLogoFile.size>0){
+      const up=await B.uploadFile(`certAssets/partner_${uid()}`,partnerLogoFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
+      if(partnerLogoPath){
+        storageDataUrlCache.delete(partnerLogoPath);
+        await B.removeFile(partnerLogoPath).catch(()=>{});
+      }
+      partnerLogoPath=up.path;
+      certImages.partner=await ensureStorageDataUrl(up.path).catch(()=>certImages.partner);
+    }
     const sigFile=data.get('signatureFile');
     if(sigFile && sigFile.size>0){
       const up=await B.uploadFile(`certAssets/sign_${uid()}`,sigFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(signaturePath)await B.removeFile(signaturePath).catch(()=>{});
+      if(signaturePath){
+        storageDataUrlCache.delete(signaturePath);
+        await B.removeFile(signaturePath).catch(()=>{});
+      }
       signaturePath=up.path;
-      certImages.right=await B.fileURL(up.path).catch(()=>certImages.right);
+      certImages.right=await ensureStorageDataUrl(up.path).catch(()=>certImages.right);
     }
     const leftSigFile=data.get('leftSignatureFile');
     if(leftSigFile && leftSigFile.size>0){
       const up=await B.uploadFile(`certAssets/left_${uid()}`,leftSigFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(leftSignaturePath)await B.removeFile(leftSignaturePath).catch(()=>{});
+      if(leftSignaturePath){
+        storageDataUrlCache.delete(leftSignaturePath);
+        await B.removeFile(leftSignaturePath).catch(()=>{});
+      }
       leftSignaturePath=up.path;
-      certImages.left=await B.fileURL(up.path).catch(()=>certImages.left);
+      certImages.left=await ensureStorageDataUrl(up.path).catch(()=>certImages.left);
     }
     const stampFile=data.get('stampFile');
     if(stampFile && stampFile.size>0){
       const up=await B.uploadFile(`certAssets/stamp_${uid()}`,stampFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(stampPath)await B.removeFile(stampPath).catch(()=>{});
+      if(stampPath){
+        storageDataUrlCache.delete(stampPath);
+        await B.removeFile(stampPath).catch(()=>{});
+      }
       stampPath=up.path;
-      certImages.stamp=await B.fileURL(up.path).catch(()=>certImages.stamp);
+      certImages.stamp=await ensureStorageDataUrl(up.path).catch(()=>certImages.stamp);
     }
 
     const prevActionCodes=prevCfg.actionCodes||{};
@@ -5248,6 +5494,9 @@ if(kind==='save-cert-config'){
       ...prevCfg,
       institutionName:String(data.get('institutionName')||'HAURA INSTITUTE').trim(),
       subtitle:String(data.get('subtitle')||'Center of Medical Excellence').trim(),
+      partnerName:String(data.get('partnerName')||'').trim(),
+      partnerLogoPath,
+      showParticipantPhoto:Boolean(data.get('showParticipantPhoto')),
       intro:String(data.get('intro')||'Diberikan kepada:').trim(),
       signerName:String(data.get('signerName')||author).trim(),
       signerTitle:String(data.get('signerTitle')||'Direktur Haura Institute').trim(),
@@ -5278,7 +5527,7 @@ if(kind==='save-cert-config'){
     state.cms={...state.cms,certConfig:nextCfg};
     await B.saveCMS(state.cms);
     renderCertificateEditor();
-    return toast('Konfigurasi sertifikat (TTD kiri/kanan, kompetensi bolak-balik & multi-kode) tersimpan permanen.');
+    return toast('Konfigurasi sertifikat (Mitra, Pas Foto 3×4, TTD kiri/kanan, bolak-balik & multi-kode) tersimpan permanen.');
   }
 
   if(kind==='publish-cert-batch'){
@@ -5287,17 +5536,30 @@ if(kind==='save-cert-config'){
     if(!pickedIds.length)throw new Error('Centang minimal satu peserta yang sudah lunas.');
     const c=certificateData();
     const includeBack=isBackPageEnabled(c);
+    const includePhoto=Boolean(c.showPhoto);
+    const totalChunks=Math.ceil(pickedIds.length/CERT_PDF_CHUNK_SIZE);
     setBuffering(true, `Menyiapkan penerbitan ${pickedIds.length} sertifikat${includeBack?' (bolak-balik 2 halaman)':''}…`);
     try{
+      const prevCertCfg=state.cms?.certConfig||{};
+      let partnerLogoPath=prevCertCfg.partnerLogoPath||'';
+      const partnerFile=data.get('partner');
+      if(partnerFile && partnerFile.size>0){
+        const upPartner=await B.uploadFile(`certAssets/partner_${uid()}`,partnerFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
+        partnerLogoPath=upPartner.path;
+        certImages.partner=await ensureStorageDataUrl(upPartner.path).catch(()=>certImages.partner);
+      }
+      const typedPartnerName=String(c.partnerName??'').trim();
       const typedLeftName=String(c.leftName??'').trim();
       const typedLeftTitle=String(c.leftTitle??'').trim();
       const typedRightName=String(c.rightName??'').trim();
       const typedRightTitle=String(c.rightTitle??'').trim();
       const typedBackTitle=String(c.backTitle??'').trim();
       const typedBackContent=String(c.backContent??'').trim();
-      const prevCertCfg=state.cms?.certConfig||{};
       const updatedCertCfg={
         ...prevCertCfg,
+        partnerName:typedPartnerName,
+        partnerLogoPath,
+        showParticipantPhoto:includePhoto,
         leftSignerName:typedLeftName,
         leftSignerTitle:typedLeftTitle,
         ...(typedRightName?{signerName:typedRightName}:{}),
@@ -5310,102 +5572,130 @@ if(kind==='save-cert-config'){
       await B.saveCMS(state.cms);
 
       const {jsPDF}=await import('../vendor/pdf.js');
-      const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
-      let pageIdx=0;
+      const dateStamp=new Date().toISOString().slice(0,10);
+      let totalPages=0;
       let issuedCount=0;
+      const certIndex={...(state.cms.certIndex||{})};
 
-      for(let i=0;i<pickedIds.length;i++){
-        setBuffering(true, `Menerbitkan & merender sertifikat ${i+1} / ${pickedIds.length}…`);
-        const enr=state.enrollments.find(e=>e.id===pickedIds[i]);
-        if(!enr)continue;
-        const u=state.users.find(x=>x.id===enr.userId);
-        const prog=state.programs.find(p=>p.id===enr.programId);
-        const courseName=resolveCertificateCourseTitle(c, enr, prog);
-        const scInfo=resolveParticipantScoreAndPredicate(enr);
-        const autoPredicate=scInfo.predicate || computeAutoPredicate(scInfo.score) || 'Memuaskan';
-        const targetProgId=enr.programId || c.programSelectId || '';
-        const ac=(state.cms?.certConfig?.actionCodes && targetProgId) ? state.cms.certConfig.actionCodes[targetProgId] : null;
-        const autoPrefix=getActionCertPrefix(targetProgId);
+      for(let chunkIdx=0;chunkIdx<totalChunks;chunkIdx++){
+        const start=chunkIdx*CERT_PDF_CHUNK_SIZE;
+        const chunkIds=pickedIds.slice(start,start+CERT_PDF_CHUNK_SIZE);
+        const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+        let pageIdx=0;
 
-        let serial='';
-        if(B?.nextCertSerial){
-          const seqRes=await B.nextCertSerial({
-            programId:targetProgId,
-            code:ac?.code||'',
-            prefix:autoPrefix
-          });
-          serial=typeof seqRes==='string' ? seqRes : (seqRes?.serial || seqRes?.serials?.[0] || nextAutoSerial(i, targetProgId));
-        }else{
-          serial=nextAutoSerial(i, targetProgId);
-        }
-
-        const backTitleFinal=typedBackTitle || updatedCertCfg.backTitle || 'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN';
-        const backContentFinal=typedBackContent || resolveProgramCompetenciesText(targetProgId);
-
-        updateCertificate(enr, serial, {enabled:includeBack,title:backTitleFinal,content:backContentFinal});
-        const canvasFront=await captureCertificate();
-        const upFront=await B.uploadFile(`certificates/${enr.userId}/${uid()}`,await new Promise(r=>canvasFront.toBlob(r,'image/jpeg',.92)),{maxBytes:5*1024*1024,types:['image/jpeg']});
-
-        let backImagePath='';
-        let canvasBack=null;
-        if(includeBack){
-          canvasBack=await captureCertificateBack();
-          if(canvasBack){
-            const upBack=await B.uploadFile(`certificates/${enr.userId}/back_${uid()}`,await new Promise(r=>canvasBack.toBlob(r,'image/jpeg',.92)),{maxBytes:5*1024*1024,types:['image/jpeg']});
-            backImagePath=upBack.path;
+        for(let j=0;j<chunkIds.length;j++){
+          const i=start+j;
+          setBuffering(true, `Menerbitkan & merender sertifikat ${i+1} / ${pickedIds.length}${totalChunks>1?` · Bagian ${chunkIdx+1}/${totalChunks}`:''}…`);
+          const enr=state.enrollments.find(e=>e.id===chunkIds[j]);
+          if(!enr)continue;
+          const u=state.users.find(x=>x.id===enr.userId);
+          if(includePhoto && u?.photoPath){
+            await ensureStorageDataUrl(u.photoPath);
           }
+          const prog=state.programs.find(p=>p.id===enr.programId);
+          const courseName=resolveCertificateCourseTitle(c, enr, prog);
+          const scInfo=resolveParticipantScoreAndPredicate(enr);
+          const autoPredicate=scInfo.predicate || computeAutoPredicate(scInfo.score) || 'Memuaskan';
+          const targetProgId=enr.programId || c.programSelectId || '';
+          const ac=(state.cms?.certConfig?.actionCodes && targetProgId) ? state.cms.certConfig.actionCodes[targetProgId] : null;
+          const autoPrefix=getActionCertPrefix(targetProgId);
+
+          let serial='';
+          if(B?.nextCertSerial){
+            const seqRes=await B.nextCertSerial({
+              programId:targetProgId,
+              code:ac?.code||'',
+              prefix:autoPrefix
+            });
+            serial=typeof seqRes==='string' ? seqRes : (seqRes?.serial || seqRes?.serials?.[0] || nextAutoSerial(i, targetProgId));
+          }else{
+            serial=nextAutoSerial(i, targetProgId);
+          }
+
+          const backTitleFinal=typedBackTitle || updatedCertCfg.backTitle || 'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN';
+          const backContentFinal=typedBackContent || resolveProgramCompetenciesText(targetProgId);
+
+          updateCertificate(enr, serial, {enabled:includeBack,title:backTitleFinal,content:backContentFinal}, {partnerName:typedPartnerName,showPhoto:includePhoto});
+          const canvasFront=await captureCertificate();
+          const upFront=await B.uploadFile(`certificates/${enr.userId}/${uid()}`,await new Promise(r=>canvasFront.toBlob(r,'image/jpeg',.92)),{maxBytes:5*1024*1024,types:['image/jpeg']});
+
+          let backImagePath='';
+          let canvasBack=null;
+          if(includeBack){
+            canvasBack=await captureCertificateBack();
+            if(canvasBack){
+              const upBack=await B.uploadFile(`certificates/${enr.userId}/back_${uid()}`,await new Promise(r=>canvasBack.toBlob(r,'image/jpeg',.92)),{maxBytes:5*1024*1024,types:['image/jpeg']});
+              backImagePath=upBack.path;
+            }
+          }
+
+          await B.add('certificates',{
+            userId:enr.userId,
+            enrollmentId:enr.id,
+            programId:targetProgId,
+            title:courseName,
+            serial,
+            score:scInfo.score,
+            predicate:autoPredicate,
+            partnerName:typedPartnerName,
+            partnerLogoPath,
+            photoPath:u?.photoPath||'',
+            showPhoto:includePhoto,
+            leftSignerName:typedLeftName,
+            leftSignerTitle:typedLeftTitle,
+            backEnabled:includeBack,
+            backTitle:backTitleFinal,
+            backContent:includeBack ? backContentFinal : '',
+            imagePath:upFront.path,
+            backImagePath,
+            createdAt:B.stamp()
+          });
+
+          certIndex[serial]={
+            serial,
+            name:u?.fullTitleName||u?.name||'Peserta',
+            institution:u?.institution||'',
+            course:courseName,
+            score:scInfo.score,
+            predicate:autoPredicate,
+            partnerName:typedPartnerName,
+            partnerLogoPath,
+            photoPath:u?.photoPath||'',
+            showPhoto:includePhoto,
+            issuedDate:c.issued||dateStamp,
+            backEnabled:includeBack,
+            backTitle:backTitleFinal,
+            backContent:includeBack ? backContentFinal : '',
+            imagePath:upFront.path,
+            backImagePath
+          };
+
+          if(pageIdx>0)pdf.addPage('a4','landscape');
+          pdf.addImage(canvasFront.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
+          pageIdx++;
+          totalPages++;
+          if(includeBack && canvasBack){
+            pdf.addPage('a4','landscape');
+            pdf.addImage(canvasBack.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
+            pageIdx++;
+            totalPages++;
+          }
+          issuedCount++;
+          if((j+1)%10===0)await new Promise(r=>setTimeout(r,20));
         }
 
-        await B.add('certificates',{
-          userId:enr.userId,
-          enrollmentId:enr.id,
-          programId:targetProgId,
-          title:courseName,
-          serial,
-          score:scInfo.score,
-          predicate:autoPredicate,
-          leftSignerName:typedLeftName,
-          leftSignerTitle:typedLeftTitle,
-          backEnabled:includeBack,
-          backTitle:backTitleFinal,
-          backContent:includeBack ? backContentFinal : '',
-          imagePath:upFront.path,
-          backImagePath,
-          createdAt:B.stamp()
-        });
-
-        const certIndex={...(state.cms.certIndex||{})};
-        certIndex[serial]={
-          serial,
-          name:u?.fullTitleName||u?.name||'Peserta',
-          institution:u?.institution||'',
-          course:courseName,
-          score:scInfo.score,
-          predicate:autoPredicate,
-          issuedDate:c.issued||new Date().toISOString().slice(0,10),
-          backEnabled:includeBack,
-          backTitle:backTitleFinal,
-          backContent:includeBack ? backContentFinal : '',
-          imagePath:upFront.path,
-          backImagePath
-        };
         state.cms.certIndex=certIndex;
         await B.saveCMS({...state.cms,certIndex});
 
-        if(pageIdx>0)pdf.addPage('a4','landscape');
-        pdf.addImage(canvasFront.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
-        pageIdx++;
-        if(includeBack && canvasBack){
-          pdf.addPage('a4','landscape');
-          pdf.addImage(canvasBack.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
-          pageIdx++;
+        if(pageIdx>0){
+          const suffix=totalChunks>1?`_Bagian_${chunkIdx+1}_dari_${totalChunks}`:'';
+          pdf.save(`Sertifikat_${dateStamp}${suffix}.pdf`);
+          await new Promise(r=>setTimeout(r,60));
         }
-        issuedCount++;
       }
-      if(pageIdx>0)pdf.save(`Sertifikat_${new Date().toISOString().slice(0,10)}.pdf`);
       if($('#serial'))$('#serial').value=nextAutoSerial(0, c.programSelectId||'');
       updateCertificate();
-      return toast(`${issuedCount} sertifikat (${pageIdx} halaman PDF) berhasil diterbitkan & diunduh.`);
+      return toast(`${issuedCount} sertifikat (${totalPages} halaman${totalChunks>1?`, ${totalChunks} file PDF`:''}) berhasil diterbitkan & diunduh.`);
     }finally{
       setBuffering(false);
     }
@@ -5439,12 +5729,25 @@ if(kind==='save-cert-config'){
 
     setBuffering(true, `Membagikan buku ke ${userIds.length} peserta…`);
     try{
-      const res=await B.distributeEbook({ebookId,targetType,batch,programId,userIds});
+      let totalAdded=0;
+      let totalSkipped=0;
+      const DIST_CHUNK=40;
+      if(targetType!=='all' && userIds.length>DIST_CHUNK){
+        for(let i=0;i<userIds.length;i+=DIST_CHUNK){
+          const chunkIds=userIds.slice(i,i+DIST_CHUNK);
+          setBuffering(true, `Membagikan buku ke ${Math.min(userIds.length,i+chunkIds.length)} / ${userIds.length} peserta…`);
+          const res=await B.distributeEbook({ebookId,targetType:'users',batch,programId,userIds:chunkIds});
+          totalAdded+=Number(res?.distributedCount ?? res?.addedCount ?? res?.created ?? chunkIds.length);
+          totalSkipped+=Number(res?.skippedCount ?? res?.skipped ?? 0);
+        }
+      }else{
+        const res=await B.distributeEbook({ebookId,targetType,batch,programId,userIds});
+        totalAdded=Number(res?.distributedCount ?? res?.addedCount ?? res?.created ?? userIds.length);
+        totalSkipped=Number(res?.skippedCount ?? res?.skipped ?? 0);
+      }
       close();
       renderModuleAdmin();
-      const added=Number(res?.distributedCount ?? res?.addedCount ?? res?.created ?? userIds.length);
-      const skipped=Number(res?.skippedCount ?? res?.skipped ?? 0);
-      return toast(`Buku berhasil dibagikan ke ${added} penerima${skipped>0?` (${skipped} duplikat dilewati)`:''}.`);
+      return toast(`Buku berhasil dibagikan ke ${totalAdded} penerima${totalSkipped>0?` (${totalSkipped} duplikat dilewati)`:''}.`);
     }finally{
       setBuffering(false);
     }
@@ -5847,6 +6150,17 @@ if(event.target.id==='dist-target-type'){
     updateCertificate();
     return;
   }
+  if(event.target.name==='partnerLogoFile' && event.target.closest('#cert-config-form')){
+    const file=event.target.files?.[0];
+    if(file){
+      try{
+        B.validateFile(file,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
+        certImages.partner=await blobData(file);
+        updateCertificate();
+      }catch(e){fail(e);}
+    }
+    return;
+  }
   if(event.target.name==='leftSignatureFile' && event.target.closest('#cert-config-form')){
     const file=event.target.files?.[0];
     if(file){
@@ -5903,7 +6217,12 @@ if(event.target.id==='dist-target-type'){
     }catch(e){fail(e);}
     return;
   }
-  if(event.target.closest('#certificate-form') || event.target.classList.contains('cert-pick')){
+  if(event.target.classList.contains('cert-pick')){
+    updateCertSelectionBadge();
+    updateCertificate();
+    return;
+  }
+  if(event.target.closest('#certificate-form')){
     updateCertificate();
   }
 });
