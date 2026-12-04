@@ -1,4 +1,4 @@
-const VERSION = 'haura-v4.0.0';
+const VERSION = 'haura-v5.0.0';
 const CACHE = VERSION + '-shell';
 const BASE = new URL('./', self.location.href);
 const FILES = [
@@ -13,7 +13,6 @@ const FILES = [
   "js/backend.js",
   "js/drive-config.js",
   "js/drive-client.js",
-  "vendor/pdf.js",
   "assets/icons/icon-192.png",
   "assets/icons/apple-touch-icon.png",
   "assets/icons/icon-512.png",
