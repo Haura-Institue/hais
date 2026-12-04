@@ -19,6 +19,7 @@ let profile = null;
 let admin = false;
 let tab = 'catalog';
 let certFilterProg = 'ALL';
+let certConfigProgId = 'DEFAULT';
 let certFilterBatch = 'ALL';
 let certSelectedUserId = '';
 let certPreviewBackText = '';
@@ -497,6 +498,15 @@ function computePredicateLocal(score) {
   return r.labelD || 'Kurang';
 }
 
+function getProgramBackCompetencies(programId) {
+  const cfg = state.cms?.certConfig || {};
+  const map = (cfg.programCompetencies && typeof cfg.programCompetencies === 'object') ? cfg.programCompetencies : {};
+  if (programId && map[programId] && String(map[programId]).trim()) {
+    return String(map[programId]);
+  }
+  return String(cfg.backCompetencies || '');
+}
+
 /* ============================================================================
    QR CODE & GENERATOR SERTIFIKAT 2 LEMBAR (FOTO 3x4 DI TENGAH TTD + TRANSKRIP)
    ============================================================================ */
@@ -575,7 +585,7 @@ function buildCertificatePagesHtml({
   const verifyUrl = `${location.origin}${location.pathname}?sertifikat=${encodeURIComponent(serial || 'PREVIEW')}`;
   const qrSvg = makeQrSvg(verifyUrl, 82);
 
-  const lines = String(backText || cfg.backCompetencies || '')
+  const lines = String(backText || getProgramBackCompetencies(program?.id || enrollment?.programId))
     .split(/\r?\n/)
     .map(s => s.trim())
     .filter(Boolean);
@@ -1272,7 +1282,11 @@ function renderAdminCertificates(el) {
   const activeProg = activeEnr ? state.programs.find(p => p.id === activeEnr.programId) : null;
 
   const autoSerial = certPreviewSerial || `HI/${new Date().getFullYear()}/${String(state.certificates.length + 1).padStart(4, '0')}`;
-  const backActivitiesText = certPreviewBackText || cfg.backCompetencies || '';
+  const backActivitiesText = certPreviewBackText || getProgramBackCompetencies(activeEnr?.programId);
+  const progCompMap = (cfg.programCompetencies && typeof cfg.programCompetencies === 'object') ? cfg.programCompetencies : {};
+  const activeCfgBackText = certConfigProgId === 'DEFAULT'
+    ? (cfg.backCompetencies || '')
+    : getProgramBackCompetencies(certConfigProgId);
 
   el.innerHTML = `
     <div class="panel-heading"><h2>Sertifikat 2 Lembar (Foto 3×4 Tengah TTD & Transkrip Belakang)</h2><span>SERTIFIKAT</span></div>
@@ -1357,8 +1371,16 @@ function renderAdminCertificates(el) {
 
         <hr style="border:0;border-top:1px solid #cbd5e1;margin:14px 0">
         <div class="grid-2">
-          <div class="field"><label>Redaksi Halaman Depan</label><textarea name="bodyTemplate">${esc(cfg.bodyTemplate || '')}</textarea></div>
-          <div class="field"><label>Isi Default Lembar Belakang (Transkrip Kegiatan / Materi — Format: Nama Materi | JP)</label><textarea name="backCompetencies">${esc(cfg.backCompetencies || '')}</textarea></div>
+          <div class="field"><label>Redaksi Halaman Depan</label><textarea name="bodyTemplate" rows="5">${esc(cfg.bodyTemplate || '')}</textarea></div>
+          <div class="field">
+            <label>Setting Kompetensi Belakang per Pelatihan</label>
+            <select name="compProgramId" id="cert-cfg-prog-select" style="margin-bottom:8px">
+              <option value="DEFAULT"${certConfigProgId === 'DEFAULT' ? ' selected' : ''}>Default / Umum (Semua Pelatihan)</option>
+              ${state.programs.map(p => `<option value="${esc(p.id)}"${certConfigProgId === p.id ? ' selected' : ''}>${esc(p.title)}${progCompMap[p.id] ? ' ✅' : ''}</option>`).join('')}
+            </select>
+            <textarea name="backCompetencies" id="cert-cfg-back-textarea" rows="4" placeholder="1. Nama Materi / Kompetensi | 2 JP">${esc(activeCfgBackText)}</textarea>
+            <small class="muted">Pilih pelatihan di dropdown atas, isi kompetensinya (pisahkan JP dengan |), lalu klik Simpan.</small>
+          </div>
         </div>
         <button type="submit" class="button green">💾 Simpan Pengaturan Permanen Sertifikat</button>
       </form>
@@ -1419,11 +1441,12 @@ function renderAdminCertificates(el) {
           <div class="field"><label>Tanggal Terbit Sertifikat</label><input id="cert-date-input" type="date" value="${esc(certPreviewDate)}"></div>
         </div>
         <div class="field">
-          <label>Kegiatan / Transkrip Halaman Belakang (Baris per kegiatan, pisahkan JP dengan tanda | )</label>
+          <label>Kegiatan / Transkrip Halaman Belakang — <strong>${esc(activeProg?.title || activeEnr.programTitle || 'Pelatihan')}</strong> (Baris per kegiatan, pisahkan JP dengan tanda | )</label>
           <textarea id="cert-back-text-input" rows="4">${esc(backActivitiesText)}</textarea>
         </div>
         <div class="row" style="flex-wrap:wrap;margin-bottom:14px">
           <button type="button" class="button light" data-action="refresh-cert-preview">↻ Perbarui Pratinjau</button>
+          <button type="button" class="button light" data-action="save-prog-back-comp" data-prog="${esc(activeEnr.programId)}">💾 Simpan Permanen untuk Pelatihan Ini</button>
           <button type="button" class="button green" data-action="issue-two-page-cert" data-enr="${esc(activeEnr.id)}">🚀 Terbitkan & Unduh PDF 2 Lembar</button>
         </div>
 
@@ -2138,7 +2161,19 @@ document.addEventListener('click', async e => {
       }
     } else if (action === 'select-cert-enr') {
       certSelectedUserId = btn.getAttribute('data-id');
+      certPreviewBackText = '';
       renderPortal();
+    } else if (action === 'save-prog-back-comp') {
+      const progId = btn.getAttribute('data-prog');
+      const backText = ($('#cert-back-text-input')?.value || '').trim();
+      if (!progId) { toast('Program pelatihan tidak ditemukan.'); return; }
+      const prev = state.cms?.certConfig || {};
+      const nextProgComp = Object.assign({}, prev.programCompetencies || {}, { [progId]: backText });
+      showProgress('Menyimpan Kompetensi Pelatihan…', 65);
+      await B.call('saveCertConfig', { certConfig: { programCompetencies: nextProgComp } });
+      hideProgress();
+      certPreviewBackText = backText;
+      toast('Kompetensi belakang sertifikat disimpan permanen untuk pelatihan ini!');
     } else if (action === 'save-enr-score') {
       const enrId = btn.getAttribute('data-id');
       const val = document.getElementById(`score-input-${enrId}`)?.value;
@@ -2383,13 +2418,23 @@ document.addEventListener('change', async e => {
     } else if (el.id === 'fin-bulk-batch-select') {
       finFilterBatch = el.value || 'ALL';
       renderPortal();
+    } else if (el.id === 'cert-cfg-prog-select') {
+      certConfigProgId = el.value || 'DEFAULT';
+      const ta = document.getElementById('cert-cfg-back-textarea');
+      if (ta) {
+        ta.value = certConfigProgId === 'DEFAULT'
+          ? (state.cms?.certConfig?.backCompetencies || '')
+          : getProgramBackCompetencies(certConfigProgId);
+      }
     } else if (el.id === 'cert-filter-batch') {
       certFilterBatch = el.value;
       certSelectedUserId = '';
+      certPreviewBackText = '';
       renderPortal();
     } else if (el.id === 'cert-filter-prog') {
       certFilterProg = el.value;
       certSelectedUserId = '';
+      certPreviewBackText = '';
       renderPortal();
     }
   } catch (err) {
@@ -2455,6 +2500,12 @@ document.addEventListener('submit', async e => {
       toast(`Berhasil memproses ${res.totalProcessed} peserta angkatan!`);
     } else if (kind === 'save-cert-permanent') {
       const prev = state.cms?.certConfig || {};
+      const selectedCompProg = String(fd.get('compProgramId') || 'DEFAULT');
+      const compText = String(fd.get('backCompetencies') || '').trim();
+      const nextProgComp = Object.assign({}, prev.programCompetencies || {});
+      if (selectedCompProg && selectedCompProg !== 'DEFAULT') {
+        nextProgComp[selectedCompProg] = compText;
+      }
       const patchCfg = {
         institutionName: String(fd.get('institutionName') || '').trim(),
         subtitle: String(fd.get('subtitle') || '').trim(),
@@ -2470,7 +2521,8 @@ document.addEventListener('submit', async e => {
         city: String(fd.get('city') || 'Lombok Tengah').trim(),
         showParticipantPhoto: fd.get('showParticipantPhoto') === 'on',
         bodyTemplate: String(fd.get('bodyTemplate') || '').trim(),
-        backCompetencies: String(fd.get('backCompetencies') || '').trim()
+        backCompetencies: selectedCompProg === 'DEFAULT' ? compText : String(prev.backCompetencies || '').trim(),
+        programCompetencies: nextProgComp
       };
 
       const uploads = [
