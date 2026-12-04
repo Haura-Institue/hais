@@ -15,11 +15,11 @@ let activeReaderBookId='';
 let verifyHandled=false;
 let offlineBookIds=new Set();
 let bannerIdx=0, bannerTimer=null;
-
+ 
 let evalFilterProg='ALL', evalFilterBatch='ALL';
 let activeEvalSession=null, evalCountdownTimer=null;
 let builderQuestions=[];
-
+ 
 let state={
   cms:{
     logoText:'HAURA',logoPath:'',welcomeTitle:'Tumbuh bersama. Merawat lebih baik.',
@@ -29,9 +29,16 @@ let state={
     charity:{enabled:true,title:'Celengan Amal Haura Institute',description:'Dana sosial untuk kegiatan kemanusiaan, santunan, dan bakti kesehatan masyarakat.',totalCollected:0,totalDistributed:0},
     certConfig:{
       institutionName:'HAURA INSTITUTE',subtitle:'Center of Medical Excellence',intro:'Diberikan kepada:',
+      partnerName:'',partnerLogoPath:'',showParticipantPhoto:true,
       signerName:author,signerTitle:'Direktur Haura Institute',signerIdNumber:'',city:'Lombok Tengah',
+      leftSignerName:'',leftSignerTitle:'',leftSignaturePath:'',
       signaturePath:'',stampPath:'',defaultProgramId:'',
       bodyTemplate:'Diberikan kepada peserta yang telah menyelesaikan program dan evaluasi dengan baik:',
+      backEnabled:true,
+      backTitle:'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN',
+      backSubtitle:'Lampiran Transkrip Kompetensi Sertifikat Pelatihan',
+      backCompetencies:'1. Mampu memahami konsep dasar, prinsip etik, dan keselamatan pasien sesuai standar prosedur klinis.\n2. Mampu melakukan pengkajian, perencanaan, dan tindakan keperawatan secara tepat dan terukur.\n3. Mampu melakukan evaluasi hasil tindakan serta pendokumentasian klinis secara profesional.',
+      programCompetencies:{},
       predicateRules:{minA:85,labelA:'Sangat Memuaskan',minB:75,labelB:'Memuaskan',minC:60,labelC:'Cukup',labelD:'Kurang'},
       actionCodes:{}
     }
@@ -40,11 +47,42 @@ let state={
   evaluations:[],evaluationSubmissions:[]
 };
 let certImages={main:'./assets/logo.png',partner:'',left:'',right:'',stamp:''};
-
+const storageDataUrlCache=new Map();
+const storageDataUrlPending=new Map();
+async function ensureStorageDataUrl(filePath){
+  if(!filePath)return '';
+  if(filePath.startsWith('data:')||filePath.startsWith('blob:')||filePath.startsWith('./'))return filePath;
+  if(!B?.storageConfigured||isOffline())return '';
+  if(storageDataUrlCache.has(filePath))return storageDataUrlCache.get(filePath);
+  if(storageDataUrlPending.has(filePath))return storageDataUrlPending.get(filePath);
+  const p=(async()=>{
+    try{
+      const url=await B.fileURL(filePath);
+      try{
+        const resp=await fetch(url);
+        if(resp.ok){
+          const blob=await resp.blob();
+          const dUrl=await blobData(blob);
+          storageDataUrlCache.set(filePath,dUrl);
+          return dUrl;
+        }
+      }catch{}
+      storageDataUrlCache.set(filePath,url);
+      return url;
+    }catch{
+      return '';
+    }finally{
+      storageDataUrlPending.delete(filePath);
+    }
+  })();
+  storageDataUrlPending.set(filePath,p);
+  return p;
+}
+ 
 const isOffline = () => !navigator.onLine;
 const isOfflineSession = () => Boolean(me?.offline || isOffline());
 const nowServerMs = () => B?.getServerTime ? B.getServerTime() : Date.now();
-
+ 
 /* ============================================================================
    ANTI-FREEZE / SMART RENDER SCHEDULER
    ============================================================================ */
@@ -53,9 +91,9 @@ let pendingRefresh = false;
 let refreshDebounceTimer = null;
 let publicDebounceTimer = null;
 const renderHashes = {};
-
+ 
 function markUserActivity(){ lastUserInputAt = Date.now(); }
-
+ 
 function isUserBusy(){
   if(activeEvalSession) return true;
   const reader = $('#ebook-reader');
@@ -68,18 +106,18 @@ function isUserBusy(){
   if(portal && portal.querySelector('details[open]')) return true;
   return false;
 }
-
+ 
 function shouldRender(key, payload, force=false){
   const sig = typeof payload === 'string' ? payload : JSON.stringify(payload);
   if(!force && renderHashes[key] === sig) return false;
   renderHashes[key] = sig;
   return true;
 }
-
+ 
 function resetRenderHashes(){
   for(const k of Object.keys(renderHashes)) delete renderHashes[k];
 }
-
+ 
 function schedulePublicRender(){
   clearTimeout(publicDebounceTimer);
   publicDebounceTimer = setTimeout(() => {
@@ -87,7 +125,7 @@ function schedulePublicRender(){
     publicRender();
   }, 300);
 }
-
+ 
 function scheduleRefreshSection(){
   clearTimeout(refreshDebounceTimer);
   refreshDebounceTimer = setTimeout(() => {
@@ -99,14 +137,14 @@ function scheduleRefreshSection(){
     refreshSection(false);
   }, 350);
 }
-
+ 
 setInterval(() => {
   if(pendingRefresh && !isUserBusy()){
     pendingRefresh = false;
     refreshSection(false);
   }
 }, 1500);
-
+ 
 /* ============================================================================
    PENYIMPANAN OFFLINE (INDEXEDDB BUKU DIGITAL & LOCALSTORAGE AKUN + WAKTU)
    ============================================================================ */
@@ -117,7 +155,7 @@ const OFFLINE_DB_NAME = 'haura_offline_books_db';
 const OFFLINE_DB_VER = 1;
 let offlineDbPromise = null;
 let cachingQueueRunning = false;
-
+ 
 function recordTrustedTime(ms){
   const n = Number(ms || 0);
   if(!Number.isFinite(n) || n <= 0) return;
@@ -132,7 +170,7 @@ function getTrustedTimeMs(){
   return Math.max(nowServerMs(), guard, Date.now());
 }
 document.addEventListener('haura-server-time', e => recordTrustedTime(e?.detail?.serverTime));
-
+ 
 function openOfflineDB(){
   if(offlineDbPromise) return offlineDbPromise;
   offlineDbPromise = new Promise((resolve, reject) => {
@@ -148,7 +186,7 @@ function openOfflineDB(){
   });
   return offlineDbPromise;
 }
-
+ 
 async function idbPut(storeName, value){
   const db = await openOfflineDB();
   return new Promise((resolve, reject) => {
@@ -158,7 +196,7 @@ async function idbPut(storeName, value){
     tx.onerror = () => reject(tx.error);
   });
 }
-
+ 
 async function idbGet(storeName, key){
   const db = await openOfflineDB();
   return new Promise((resolve, reject) => {
@@ -168,7 +206,7 @@ async function idbGet(storeName, key){
     req.onerror = () => reject(req.error);
   });
 }
-
+ 
 async function idbGetAllKeys(storeName){
   const db = await openOfflineDB();
   return new Promise((resolve, reject) => {
@@ -178,14 +216,14 @@ async function idbGetAllKeys(storeName){
     req.onerror = () => reject(req.error);
   });
 }
-
+ 
 async function refreshOfflineBookIndex(){
   try{
     const keys = await idbGetAllKeys('html');
     offlineBookIds = new Set(keys.map(String));
   }catch{}
 }
-
+ 
 async function saveOfflineEbookHtml(book, htmlContent){
   if(!book?.id || !htmlContent) return;
   try{
@@ -199,14 +237,14 @@ async function saveOfflineEbookHtml(book, htmlContent){
     offlineBookIds.add(String(book.id));
   }catch(e){ console.warn('Gagal menyimpan cache buku offline:', e); }
 }
-
+ 
 async function getOfflineEbookHtml(bookId){
   try{
     const rec = await idbGet('html', String(bookId));
     return rec?.html || '';
   }catch{ return ''; }
 }
-
+ 
 async function syncOfflineEbooks(userId, books){
   if(!userId || isOffline()) return;
   try{
@@ -236,7 +274,7 @@ async function syncOfflineEbooks(userId, books){
     cachingQueueRunning = false;
   }
 }
-
+ 
 async function loadOfflineEbooks(userId){
   await refreshOfflineBookIndex();
   try{
@@ -244,12 +282,12 @@ async function loadOfflineEbooks(userId){
     return Array.isArray(rec?.ebooks) ? rec.ebooks : [];
   }catch{ return []; }
 }
-
+ 
 async function sha256Hex(text){
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
-
+ 
 const OfflineAuth = {
   all(){
     try{ return JSON.parse(localStorage.getItem(OFFLINE_ACCOUNTS_KEY) || '{}'); }catch{ return {}; }
@@ -314,7 +352,7 @@ const OfflineAuth = {
     return acc;
   }
 };
-
+ 
 function toast(message){ $('#toast').textContent=message; $('#toast').hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('#toast').hidden=true,5000); }
 function setBuffering(active, text = 'Sedang memproses data, mohon tunggu…') {
   let box = document.getElementById('haura-buffering-bar');
@@ -344,7 +382,7 @@ const submit = (text='Simpan',klass='') => `<button class="button ${klass}" type
 const empty = text => `<p class="empty">${text}</p>`;
 const img = (path,klass='avatar',alt='Foto') => `<img src="./assets/logo.png" ${path&&!isOffline()?`data-file="${esc(path)}"`:''} class="${klass}" alt="${esc(alt)}" loading="lazy">`;
 const status = value => `<span class="status ${esc(value)}">${({pending:'Menunggu validasi',approved:'Aktif',rejected:'Nonaktif'})[value]||esc(value)}</span>`;
-
+ 
 function safeURL(v){ try{const u=new URL(v);return u.protocol==='https:'?u.href:'';}catch{return '';}}
 function youtubeEmbedURL(v){
   const u=safeURL(v);
@@ -375,7 +413,7 @@ function driveEmbedURL(v){
   if(!id){const m2=parsed.pathname.match(/\/d\/([A-Za-z0-9_-]{10,})/);if(m2)id=m2[1];}
   return /^[A-Za-z0-9_-]{10,}$/.test(id)?`https://drive.google.com/file/d/${id}/preview`:''; 
 }
-
+ 
 /* ============================================================================
    PREDIKAT OTOMATIS DARI NILAI EVALUASI & KONFIGURASI SERTIFIKAT
    ============================================================================ */
@@ -395,7 +433,7 @@ function getPredicateRules(){
     labelD: String(r.labelD || 'Kurang').trim() || 'Kurang'
   };
 }
-
+ 
 function computeAutoPredicate(score){
   if(score === null || score === undefined || score === '') return '';
   const n = Number(score);
@@ -406,7 +444,7 @@ function computeAutoPredicate(score){
   if(n >= rules.minC) return rules.labelC;
   return rules.labelD;
 }
-
+ 
 function resolveParticipantScoreAndPredicate(enr, cert=null){
   const sub = (state.evaluationSubmissions || []).find(s =>
     s && s.status === 'submitted' && s.userId === enr?.userId &&
@@ -428,7 +466,7 @@ function resolveParticipantScoreAndPredicate(enr, cert=null){
     fromDigitalEval: Boolean(sub)
   };
 }
-
+ 
 function getEffectiveGate(){
   if(state.cms?.subscriptionGate && typeof state.cms.subscriptionGate.enabled === 'boolean'){
     return state.cms.subscriptionGate;
@@ -436,16 +474,16 @@ function getEffectiveGate(){
   const acc = me?.uid ? OfflineAuth.all()[me.uid] : null;
   return acc?.gate || {enabled:false};
 }
-
+ 
 function getAccessCheck(){
   if(!me || !profile) return {blocked:false};
   return HauraFinance.checkSubscriptionGate(profile, {subscriptionGate: getEffectiveGate()}, getTrustedTimeMs(), admin);
 }
-
+ 
 function hasEffectiveChatAccess(){
   return HauraFinance.canAccessChat(profile, state.enrollments, admin);
 }
-
+ 
 function ready(){
   if(isOffline()) throw new Error('Mode offline aktif. Fitur ini memerlukan koneksi internet (hanya Login & Buku Digital yang tersedia offline).');
   if(!B?.configured) throw new Error('Konfigurasi server belum diisi.');
@@ -464,7 +502,7 @@ function memberBooksAccess(){
   if(gate.blocked) throw new Error('Masa aktif paket akses Anda telah habis. Silakan perpanjang akses saat online.');
 }
 function adminOnly(){member();if(!admin)throw new Error('Akses khusus admin.');}
-
+ 
 async function hydrate(){
   if(!B?.configured || isOffline()) return;
   if($('#ebook-reader')?.style.display === 'flex') return;
@@ -479,7 +517,7 @@ async function hydrate(){
     }
   });
 }
-
+ 
 /* ============================================================================
    GENERATOR QR CODE MANDIRI
    ============================================================================ */
@@ -607,12 +645,12 @@ function makeQrDataUrl(text){
   }
   return cv.toDataURL('image/png');
 }
-
+ 
 function certVerifyURL(serial){
   const base=location.origin+location.pathname;
   return `${base}?verify=${encodeURIComponent(serial)}`;
 }
-
+ 
 /* ============================================================================
    VERIFIKASI PUBLIK SERTIFIKAT & KUITANSI DIGITAL (URL PARAMETER)
    ============================================================================ */
@@ -621,7 +659,7 @@ async function checkPublicVerification(){
   const params=new URLSearchParams(location.search);
   const serial=(params.get('verify')||'').trim();
   const receiptNo=(params.get('kuitansi')||'').trim();
-
+ 
   if(serial){
     const idx=state.cms?.certIndex||{};
     const rec=idx[serial]||Object.values(idx).find(x=>String(x.serial||'').toLowerCase()===serial.toLowerCase());
@@ -645,16 +683,28 @@ async function checkPublicVerification(){
           <tr><td style="padding:7px 10px;color:#475569">Tanggal Terbit</td><td style="padding:7px 10px">${esc(rec.issuedDate||'-')}</td></tr>
         </table>
       </div>
+      ${rec.backContent?`
+        <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:12px;font-size:13px">
+          <b style="color:#082740;display:block;margin-bottom:6px">${esc(rec.backTitle||'Kompetensi Lulusan')}:</b>
+          <div style="white-space:pre-line;line-height:1.5;color:#1e293b">${esc(rec.backContent)}</div>
+        </div>
+      `:''}
       ${rec.imagePath?`
-        <div style="text-align:center">
-          <p style="font-size:13px;font-weight:700;margin:0 0 8px">Dokumen Sertifikat Digital Resmi:</p>
+        <div style="text-align:center;margin-bottom:10px">
+          <p style="font-size:13px;font-weight:700;margin:0 0 8px">Halaman Depan Sertifikat Digital Resmi:</p>
           <img src="./assets/logo.png" data-file="${esc(rec.imagePath)}" alt="Sertifikat ${esc(rec.name)}" style="width:100%;border-radius:10px;border:1px solid #cbd5e1;box-shadow:0 4px 12px rgba(0,0,0,.08)">
+        </div>
+      `:''}
+      ${rec.backImagePath?`
+        <div style="text-align:center">
+          <p style="font-size:13px;font-weight:700;margin:0 0 8px">Halaman Belakang (Kompetensi Lulusan):</p>
+          <img src="./assets/logo.png" data-file="${esc(rec.backImagePath)}" alt="Kompetensi ${esc(rec.name)}" style="width:100%;border-radius:10px;border:1px solid #cbd5e1;box-shadow:0 4px 12px rgba(0,0,0,.08)">
         </div>
       `:''}
     `);
     return;
   }
-
+ 
   if(receiptNo && B?.verifyReceipt){
     verifyHandled=true;
     try{
@@ -665,7 +715,7 @@ async function checkPublicVerification(){
     }catch{}
   }
 }
-
+ 
 function showReceiptVerificationResult(r){
   modal('Verifikasi Keaslian Kuitansi',`
     <div style="background:#ecfdf5;border:2px solid #059669;border-radius:12px;padding:16px">
@@ -684,7 +734,7 @@ function showReceiptVerificationResult(r){
     </div>
   `);
 }
-
+ 
 function openReceiptCheckModal(){
   ready();
   modal('Cek Keaslian Kuitansi Haura Institute',`
@@ -694,7 +744,7 @@ function openReceiptCheckModal(){
     </form>
   `);
 }
-
+ 
 function openReceiptWindow(receiptData){
   const html = HauraFinance.buildReceiptHtml(receiptData, state.cms);
   const w = window.open('', '_blank', 'noopener');
@@ -708,7 +758,7 @@ function openReceiptWindow(receiptData){
     `);
   }
 }
-
+ 
 /* ============================================================================
    SLIDER GALERI BANNER BERANDA (AUTO-FIT)
    ============================================================================ */
@@ -739,7 +789,7 @@ function renderTopBannerSlider(){
   `).join('');
   dots.innerHTML = banners.map((_,i)=>`<button type="button" class="banner-dot ${i===bannerIdx?'active':''}" data-action="banner-goto" data-idx="${i}" aria-label="Slide ${i+1}"></button>`).join('');
   hydrate();
-
+ 
   clearInterval(bannerTimer);
   if(banners.length > 1){
     bannerTimer = setInterval(() => {
@@ -749,7 +799,7 @@ function renderTopBannerSlider(){
     }, 5500);
   }
 }
-
+ 
 /* ============================================================================
    CELENGAN AMAL (PUBLIK & DONASI)
    ============================================================================ */
@@ -792,7 +842,7 @@ function renderPublicCharity(){
     ` : ''}
   `;
 }
-
+ 
 function openCharityModal(){
   ready();
   const ch = state.cms.charity || {};
@@ -808,7 +858,7 @@ function openCharityModal(){
     </form>
   `);
 }
-
+ 
 function applyBrandLogos(){
   const logoPath=state.cms.logoPath||'';
   const headerLogo=$('#header-logo');
@@ -826,7 +876,7 @@ function applyBrandLogos(){
     certImages.main='./assets/logo.png';
   }
 }
-
+ 
 function showLanding(){
   stopEvalCountdown();
   activeEvalSession=null;
@@ -834,7 +884,7 @@ function showLanding(){
   $('#portal-view').hidden=true;
   if($('#subscription-lock-view')) $('#subscription-lock-view').hidden=true;
 }
-
+ 
 function renderSubscriptionLockScreen(gate){
   $('#landing-view').hidden=true;
   $('#portal-view').hidden=true;
@@ -847,7 +897,7 @@ function renderSubscriptionLockScreen(gate){
   const expText = gate.expiresAtMs > 0
     ? `Masa aktif berakhir pada: <b>${new Date(gate.expiresAtMs).toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'})}</b>`
     : 'Akun Anda belum memiliki paket langganan akses aktif.';
-
+ 
   lockView.innerHTML = `
     <div class="panel" style="max-width:640px;margin:24px auto;border-top:5px solid #d97706">
       <span class="eyebrow" style="background:#fef3c7;color:#92400e">PAKET AKSES PORTAL DIPERLUKAN</span>
@@ -885,7 +935,7 @@ function renderSubscriptionLockScreen(gate){
   `;
   hydrate();
 }
-
+ 
 function publicRender(){
   const offline = isOffline();
   const paidPrograms=state.programs.filter(p=>(!p.kind||p.kind==='training')&&HauraFinance.programFee(p)>0);
@@ -897,20 +947,20 @@ function publicRender(){
     donationsCount: state.donations.length
   });
   if(!shouldRender('public', sig)) return;
-
+ 
   $('#brand-text').textContent=state.cms.logoText||'HAURA';
   applyBrandLogos();
   renderTopBannerSlider();
   renderPublicCharity();
   if(B?.configured){$('#hero-title').textContent=state.cms.welcomeTitle;$('#hero-description').textContent=state.cms.welcomeText;}
-
+ 
   const video=$('#hero-video'), iframe=$('#hero-iframe'), logo=$('#hero-logo');
   const drivePath=!offline ? (state.cms.videoPath||'') : '';
   const rawUrl=(!offline && !drivePath) ? safeURL(state.cms.videoUrl) : '';
   const ytUrl=rawUrl ? youtubeEmbedURL(rawUrl) : '';
   const driveUrl=rawUrl ? driveEmbedURL(rawUrl) : '';
   const directUrl=(rawUrl && !ytUrl && !driveUrl) ? rawUrl : '';
-
+ 
   if(drivePath && B?.storageConfigured){
     if(iframe){iframe.hidden=true;iframe.removeAttribute('src');}
     B.fileURL(drivePath).then(u=>{
@@ -943,19 +993,19 @@ function publicRender(){
     if(iframe){iframe.hidden=true;iframe.removeAttribute('src');}
     logo.hidden=false;
   }
-
+ 
   $('#public-programs').innerHTML=offline
     ? empty('Mode offline aktif. Silakan klik "Masuk Portal" untuk membaca Buku Digital yang sudah tersimpan di perangkat Anda.')
     : (paidPrograms.length ? paidPrograms.map(p=>{
         const fee=HauraFinance.programFee(p), minDp=HauraFinance.programMinDp(p);
         return `<details><summary>${esc(p.title)} · <b>${money(fee)}</b></summary><p>${esc(p.description)}</p><div class="row spread" style="align-items:center;gap:8px;flex-wrap:wrap"><span class="price">Biaya: <b>${money(fee)}</b> · Min. Daftar: <b>${money(minDp)}</b></span><button class="button small" data-action="enroll" data-id="${esc(p.id)}">Daftar Pelatihan</button></div></details>`;
       }).join(''):empty('Belum ada program tersedia.'));
-
+ 
   $('#public-news').innerHTML=offline
     ? empty('Berita & pengumuman memerlukan koneksi internet.')
     : (state.news.length?state.news.map(n=>`<details><summary>${esc(n.title)}</summary><p>${esc(n.content)}</p><small class="muted">${date(n.createdAt)}</small></details>`).join(''):empty('Belum ada informasi terbaru.'));
 }
-
+ 
 function navRender(){
   const offline = isOffline();
   if(!me){
@@ -983,10 +1033,10 @@ function navRender(){
     <button class="button ghost compact" data-action="logout">Keluar</button>
   `;
 }
-
+ 
 const memberTabs=[['catalog','Program'],['evaluations','Evaluasi'],['modules','Buku Digital'],['ukom','Bimbingan UKOM'],['pmk','Praktik Mandiri (PMK)'],['baju','PO Baju Kesehatan'],['alkes','Order Alkes & BMHP'],['certificates','Sertifikat'],['chat','Diskusi & Bimbingan']];
 const adminTabs=[['finance','Keuangan'],['evaluations-admin','Evaluasi Digital'],['validation','Peserta & Angkatan'],['cms','CMS, Banner & Amal'],['modules-admin','Buku & Fisik'],['ukom-admin','Bimbingan UKOM'],['pmk-admin','Bimbingan PMK'],['baju-admin','PO Baju Kesehatan'],['alkes-admin','Katalog & Order Alkes'],['cert-admin','Sertifikat & Cetak'],['chat-admin','Diskusi SBAR']];
-
+ 
 function tabsRender(force=false){
   const offline = isOffline();
   const pendingUsers=state.users.filter(u=>u.status==='pending').length;
@@ -996,11 +1046,11 @@ function tabsRender(force=false){
   for(const ap of state.accessPayments)if(ap.status==='pending')pendingFinance++;
   for(const ord of state.alkesOrders)if(ord.status==='pending')pendingFinance++;
   const pendingCharity = state.donations.filter(d=>d.status==='pending').length;
-
+ 
   const list = offline ? [['modules','Buku Digital (Offline)']] : (admin?adminTabs:memberTabs);
   const sig = JSON.stringify({offline, admin, tab, pendingUsers, pendingFinance, pendingCharity});
   if(!shouldRender('tabs', sig, force)) return;
-
+ 
   $('#tabs').innerHTML=list.map(([id,label])=>{
     let badge='';
     if(!offline && id==='validation'&&pendingUsers)badge=`<span class="badge">${pendingUsers}</span>`;
@@ -1009,13 +1059,13 @@ function tabsRender(force=false){
     return `<button data-action="tab" data-id="${id}" aria-selected="${tab===id}">${label}${badge}</button>`;
   }).join('');
 }
-
+ 
 function dashboard(){
   if(!me) return loginForm();
   const offline = isOffline();
   if(offline) tab = 'modules';
   resetRenderHashes();
-
+ 
   if(profile && !admin && profile.status==='approved'){
     const gate = getAccessCheck();
     if(gate.blocked){
@@ -1023,7 +1073,7 @@ function dashboard(){
       return;
     }
   }
-
+ 
   if($('#subscription-lock-view')) $('#subscription-lock-view').hidden=true;
   $('#landing-view').hidden=true;
   $('#portal-view').hidden=false;
@@ -1057,7 +1107,7 @@ function dashboard(){
   tabsRender(true);
   renderTab(true);
 }
-
+ 
 function renderTab(fresh=false){
   if($('#portal-view').hidden||!profile)return;
   if(isOffline() && tab !== 'modules'){
@@ -1086,7 +1136,7 @@ function renderTab(fresh=false){
   if(tab==='chat-admin')renderAdminChat(fresh);
   hydrate();
 }
-
+ 
 function refreshSection(force=false){
   if(!me||!profile)return;
   if(activeEvalSession && !force)return;
@@ -1114,7 +1164,7 @@ function refreshSection(force=false){
   if(tab==='alkes-admin') renderAlkesAdmin(force);
   if(tab==='chat-admin') renderChatUsers(force);
 }
-
+ 
 function stopPrivate(){
   stopEvalCountdown();
   activeEvalSession=null;
@@ -1179,7 +1229,7 @@ function startPrivate(){
     },fail));
   }
 }
-
+ 
 async function enterOfflineSession(savedAccount){
   stopPrivate();
   me = {uid: savedAccount.uid, email: savedAccount.email, offline: true};
@@ -1190,7 +1240,7 @@ async function enterOfflineSession(savedAccount){
   state.ebooks = await loadOfflineEbooks(savedAccount.uid);
   dashboard();
 }
-
+ 
 async function handleSession(user){
   const epoch=++session;
   if(!user && isOffline()){
@@ -1232,7 +1282,7 @@ async function handleSession(user){
     if(!registering)dashboard();
   }catch(e){fail(e);}
 }
-
+ 
 function offlineLoginForm(){
   const accounts = OfflineAuth.listAccounts();
   if(!accounts.length){
@@ -1264,7 +1314,7 @@ function offlineLoginForm(){
     </form>
   `);
 }
-
+ 
 function openOfflinePasswordModal(){
   ready();
   if(!me || !profile) throw new Error('Silakan masuk terlebih dahulu.');
@@ -1279,7 +1329,7 @@ function openOfflinePasswordModal(){
     </form>
   `);
 }
-
+ 
 function loginForm(){
   if(isOffline()) return offlineLoginForm();
   ready();
@@ -1290,7 +1340,7 @@ function registerForm(){
   ready();
   modal('Pendaftaran Peserta',B.accountFrame('register'));
 }
-
+ 
 /* ============================================================================
    BIODATA LENGKAP & CETAK ID CARD PESERTA
    ============================================================================ */
@@ -1320,7 +1370,7 @@ function openBiodataModal(targetUid=null){
     </form>
   `);
 }
-
+ 
 function openIdCardModal(targetUid=null){
   const u=(!targetUid||targetUid===me.uid)?profile:state.users.find(x=>x.id===targetUid);
   if(!u)throw new Error('Data anggota tidak ditemukan.');
@@ -1382,7 +1432,7 @@ function openIdCardModal(targetUid=null){
     </div>
   `);
 }
-
+ 
 /* ============================================================================
 1. PESERTA: PROGRAM PELATIHAN BERBAYAR, KUITANSI, PELUNASAN & EVALUASI
    ============================================================================ */
@@ -1394,7 +1444,7 @@ function renderCatalog(force=false){
   });
   const availablePrograms=state.programs.filter(p=>(!p.kind||p.kind==='training')&&HauraFinance.programFee(p)>0);
   if(!shouldRender('catalog', {myEnr, availablePrograms, subs: state.evaluationSubmissions, rules: getPredicateRules()}, force)) return;
-
+ 
   const myEnrHtml=myEnr.length ? myEnr.map(enr=>{
     const prog=state.programs.find(p=>p.id===enr.programId);
     const title=enr.programTitle||prog?.title||'Program Pelatihan';
@@ -1402,7 +1452,7 @@ function renderCatalog(force=false){
     const bill=HauraFinance.billingBreakdown(enr);
     const hasPending=bill.pendingPayments.length>0;
     const scoreInfo=resolveParticipantScoreAndPredicate(enr);
-
+ 
     return `<article class="card" style="border-left:4px solid ${bill.isPaidFull?'#087b4b':'#d97706'}">
       <div class="row spread" style="flex-wrap:wrap;gap:6px">
         <b>${esc(title)}</b>
@@ -1447,7 +1497,7 @@ function renderCatalog(force=false){
       `}
     </article>`;
   }).join('') : empty('Belum ada program yang diikuti.');
-
+ 
   const catalogHtml=availablePrograms.map(p=>{
     const joined=myEnr.some(e=>e.programId===p.id);
     const fee=HauraFinance.programFee(p), minDp=HauraFinance.programMinDp(p);
@@ -1458,7 +1508,7 @@ function renderCatalog(force=false){
       <button class="button" data-action="enroll" data-id="${esc(p.id)}" ${joined?'disabled':''}>${joined?'Sudah Terdaftar':'Daftar Program'}</button>
     </article>`;
   }).join('')||empty('Belum ada program tersedia.');
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Program Pelatihan Saya & Evaluasi</h2>
     <div class="stack" style="margin-bottom:24px">${myEnrHtml}</div>
@@ -1466,7 +1516,7 @@ function renderCatalog(force=false){
     <div class="cards">${catalogHtml}</div>
   `;
 }
-
+ 
 /* ============================================================================
 1B. EVALUASI DIGITAL BERBASIS ANGKATAN & KUNCI JAWABAN (PESERTA & ADMIN)
    ============================================================================ */
@@ -1476,28 +1526,28 @@ function stopEvalCountdown(){
     evalCountdownTimer=null;
   }
 }
-
+ 
 function formatTimerSec(sec){
   const s=Math.max(0,Number(sec||0));
   const m=Math.floor(s/60);
   const r=s%60;
   return `${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}`;
 }
-
+ 
 function batchMatchesClient(userBatch, targetBatch){
   const tb=String(targetBatch||'').trim();
   if(!tb||tb.toUpperCase()==='ALL')return true;
   const ub=String(userBatch||'').trim();
   return ub.length>0 && ub.toLowerCase()===tb.toLowerCase();
 }
-
+ 
 function renderActiveExamRunner(root){
   const ev=activeEvalSession?.evaluation;
   if(!ev){activeEvalSession=null;return renderMemberEvaluations(true);}
   const qs=Array.isArray(ev.questions)?ev.questions:[];
   const answers=activeEvalSession.answers||{};
   const answeredCount=qs.filter(q=>answers[q.id]!==undefined&&answers[q.id]!==null&&answers[q.id]!=='').length;
-
+ 
   root.innerHTML=`
     <div class="eval-timer-bar">
       <div>
@@ -1509,7 +1559,7 @@ function renderActiveExamRunner(root){
         <span id="eval-countdown-pill" class="eval-timer-pill">Memuat waktu…</span>
       </div>
     </div>
-
+ 
     <form id="eval-exam-form" data-form="submit-evaluation-exam" data-eval-id="${esc(ev.id)}">
       ${qs.map((q,qIdx)=>{
         const sel=answers[q.id];
@@ -1527,14 +1577,14 @@ function renderActiveExamRunner(root){
           </div>
         </div>`;
       }).join('')}
-
+ 
       <div class="row spread" style="gap:10px;flex-wrap:wrap;margin-top:16px">
         <button type="button" class="button ghost" data-action="cancel-eval-runner">Kembali ke Daftar Evaluasi</button>
         <button type="submit" id="eval-submit-btn" class="button green">Kumpulkan & Hitung Nilai Otomatis</button>
       </div>
     </form>
   `;
-
+ 
   stopEvalCountdown();
   const updateTimer=()=>{
     if(!activeEvalSession)return stopEvalCountdown();
@@ -1554,7 +1604,7 @@ function renderActiveExamRunner(root){
   updateTimer();
   evalCountdownTimer=setInterval(updateTimer,1000);
 }
-
+ 
 function renderMemberEvaluations(force=false){
   const root=$('#portal-content');
   if(activeEvalSession){
@@ -1562,7 +1612,7 @@ function renderMemberEvaluations(force=false){
     return;
   }
   stopEvalCountdown();
-
+ 
   const myBatch=String(profile?.batch||'').trim();
   const availableEvals=(state.evaluations||[]).filter(ev=>{
     if(ev.active!==true)return false;
@@ -1571,9 +1621,9 @@ function renderMemberEvaluations(force=false){
     return batchMatchesClient(myBatch,ev.targetBatch);
   });
   const mySubs=(state.evaluationSubmissions||[]).filter(s=>s.userId===me.uid);
-
+ 
   if(!shouldRender('evaluations', {myBatch, availableEvals, mySubs, rules: getPredicateRules()}, force)) return;
-
+ 
   const evalCards=availableEvals.length ? availableEvals.map(ev=>{
     const sub=mySubs.find(s=>s.evaluationId===ev.id&&s.status==='submitted');
     const qCount=Array.isArray(ev.questions)?ev.questions.length:0;
@@ -1609,7 +1659,7 @@ function renderMemberEvaluations(force=false){
       `}
     </article>`;
   }).join('') : empty('Belum ada evaluasi digital yang diaktifkan untuk pelatihan & angkatan Anda.');
-
+ 
   root.innerHTML=`
     <h2>Evaluasi Digital</h2>
     <p class="muted">Evaluasi pilihan ganda otomatis dihitung sistem dan langsung memperbarui nilai serta predikat sertifikat Anda.</p>
@@ -1617,7 +1667,7 @@ function renderMemberEvaluations(force=false){
     <div class="stack">${evalCards}</div>
   `;
 }
-
+ 
 function openSubmissionRecapModal(sub){
   const recap=Array.isArray(sub.questionRecap)?sub.questionRecap:[];
   modal(`Rekap Nilai: ${esc(sub.evaluationTitle||'Evaluasi')}`,`
@@ -1651,7 +1701,7 @@ function openSubmissionRecapModal(sub){
     }).join('') : '<p class="muted">Rekap rincian soal tidak tersedia.</p>'}
   `);
 }
-
+ 
 function defaultQuestionItem(num=1){
   return {
     id: 'q_'+uid().slice(0,8),
@@ -1661,7 +1711,7 @@ function defaultQuestionItem(num=1){
     explanation: ''
   };
 }
-
+ 
 function readBuilderFormIntoState(){
   const titleEl=$('#eval-title');
   const progEl=$('#eval-program');
@@ -1670,7 +1720,7 @@ function readBuilderFormIntoState(){
   const descEl=$('#eval-desc');
   const activeEl=$('#eval-active');
   const editIdEl=$('#eval-edit-id');
-
+ 
   const meta={
     editId: editIdEl ? editIdEl.value : '',
     title: titleEl ? titleEl.value : '',
@@ -1680,7 +1730,7 @@ function readBuilderFormIntoState(){
     description: descEl ? descEl.value : '',
     active: activeEl ? activeEl.checked : true
   };
-
+ 
   const cards=[...document.querySelectorAll('.eval-builder-q')];
   if(cards.length){
     builderQuestions=cards.map((card,idx)=>{
@@ -1695,7 +1745,7 @@ function readBuilderFormIntoState(){
   }
   return meta;
 }
-
+ 
 function renderEvaluationsAdmin(prefillMeta=null){
   if(!builderQuestions.length)builderQuestions=[defaultQuestionItem(1)];
   const meta=prefillMeta||{
@@ -1707,35 +1757,35 @@ function renderEvaluationsAdmin(prefillMeta=null){
     description:'',
     active:true
   };
-
+ 
   const batches=[...new Set([
     'ALL',
     ...state.users.map(u=>u.batch).filter(Boolean),
     ...(state.evaluations||[]).map(e=>e.targetBatch).filter(Boolean)
   ])];
   const batchDatalist=batches.map(b=>`<option value="${esc(b)}"></option>`).join('');
-
+ 
   const filteredEvals=(state.evaluations||[]).filter(ev=>{
     if(evalFilterProg!=='ALL' && ev.programId!==evalFilterProg)return false;
     if(evalFilterBatch!=='ALL' && String(ev.targetBatch||'ALL').toLowerCase()!==String(evalFilterBatch).toLowerCase())return false;
     return true;
   });
-
+ 
   const progOpts=`<option value="">— Pilih Pelatihan —</option>`+state.programs.map(p=>`<option value="${esc(p.id)}" ${meta.programId===p.id?'selected':''}>${esc(p.title)}</option>`).join('');
   const filterProgOpts=`<option value="ALL">Semua Pelatihan</option>`+state.programs.map(p=>`<option value="${esc(p.id)}" ${evalFilterProg===p.id?'selected':''}>${esc(p.title)}</option>`).join('');
   const filterBatchOpts=`<option value="ALL">Semua Angkatan</option>`+batches.filter(b=>b!=='ALL').map(b=>`<option value="${esc(b)}" ${evalFilterBatch===b?'selected':''}>${esc(b)}</option>`).join('');
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Evaluasi Digital (Berbasis Angkatan & Kunci Jawaban)</h2>
     <p class="muted">Buat soal pilihan ganda beserta kunci jawaban dan batas waktu. Aktifkan per angkatan agar peserta dapat mengerjakan dan mendapatkan nilai + predikat otomatis.</p>
-
+ 
     <form id="eval-builder-form" data-form="save-evaluation-exam" class="card" style="margin-bottom:24px">
       <div class="row spread" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
         <h3 style="margin:0">${meta.editId?'Edit Paket Evaluasi Digital':'Buat Paket Evaluasi Digital Baru'}</h3>
         ${meta.editId?`<button type="button" class="button small ghost" data-action="eval-reset-form">+ Buat Baru (Batal Edit)</button>`:''}
       </div>
       <input type="hidden" id="eval-edit-id" name="editId" value="${esc(meta.editId||'')}">
-
+ 
       <div class="grid">
         <div class="field">
           <label for="eval-program">Pelatihan Terkait</label>
@@ -1747,21 +1797,21 @@ function renderEvaluationsAdmin(prefillMeta=null){
           <datalist id="eval-batch-list">${batchDatalist}</datalist>
         </div>
       </div>
-
+ 
       <div class="grid">
         ${field('Judul Evaluasi','eval-title','text',meta.title||'','required maxlength="180" placeholder="Contoh: Post-Test & Evaluasi Kompetensi Klinis"')}
         ${field('Batas Waktu Pengerjaan (Menit)','eval-duration','number',String(meta.durationMinutes||30),'required min="1" max="300" step="1"')}
       </div>
-
+ 
       ${area('Petunjuk / Deskripsi Evaluasi (opsional)','eval-desc',meta.description||'','maxlength="1500"')}
-
+ 
       <div class="field">
         <label class="check-label">
           <input type="checkbox" id="eval-active" name="active" ${meta.active!==false?'checked':''}>
           <span><b>Aktifkan Evaluasi untuk Peserta</b> (jika dicentang, peserta pada pelatihan & angkatan terkait dapat langsung melihat dan mengerjakan soal)</span>
         </label>
       </div>
-
+ 
       <h3 class="section-title" style="margin-top:14px">Daftar Soal Pilihan Ganda & Kunci Jawaban (${builderQuestions.length} Soal)</h3>
       <div id="eval-questions-list">
         ${builderQuestions.map((q,qIdx)=>{
@@ -1798,14 +1848,14 @@ function renderEvaluationsAdmin(prefillMeta=null){
           </div>`;
         }).join('')}
       </div>
-
+ 
       <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:14px">
         <button type="button" class="button small" data-action="eval-add-q">+ Tambah Soal Pilihan Ganda</button>
       </div>
-
+ 
       ${submit(meta.editId?'Simpan Perubahan Evaluasi':'Simpan & Publikasikan Evaluasi','green')}
     </form>
-
+ 
     <div class="row spread" style="flex-wrap:wrap;gap:10px;margin-bottom:12px">
       <h3 class="section-title" style="margin:0">Daftar Evaluasi & Rekap Nilai Peserta</h3>
       <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -1813,7 +1863,7 @@ function renderEvaluationsAdmin(prefillMeta=null){
         <select id="eval-filter-batch" style="min-width:160px">${filterBatchOpts}</select>
       </div>
     </div>
-
+ 
     <div class="stack">
       ${filteredEvals.length ? filteredEvals.map(ev=>{
         const subs=(state.evaluationSubmissions||[]).filter(s=>s.evaluationId===ev.id&&s.status==='submitted');
@@ -1832,7 +1882,7 @@ function renderEvaluationsAdmin(prefillMeta=null){
               <button type="button" class="button small danger" data-action="eval-delete-item" data-id="${esc(ev.id)}">Hapus</button>
             </div>
           </div>
-
+ 
           <div style="margin-top:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px">
             <div class="row spread" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
               <b>Rekap Nilai Otomatis (${subs.length} Peserta Mengumpulkan)</b>
@@ -1856,7 +1906,7 @@ function renderEvaluationsAdmin(prefillMeta=null){
     </div>
   `;
 }
-
+ 
 /* ============================================================================
 2. BUKU DIGITAL HTML FULLSCREEN & PEMESANAN BUKU FISIK
    ============================================================================ */
@@ -1865,7 +1915,7 @@ function renderMemberModules(force=false){
   const offline = isOffline();
   const cachedIds = [...offlineBookIds];
   if(!shouldRender('modules', {offline, cachedIds, ebooks: state.ebooks, alkesOrders: offline ? [] : state.alkesOrders}, force)) return;
-
+ 
   const html=state.ebooks.length ? state.ebooks.map(b=>{
     const isCached = offlineBookIds.has(String(b.id));
     const hasPhysical = !offline && Number(b.physicalPrice||0)>0 && b.physicalAlkesId;
@@ -1896,7 +1946,7 @@ function renderMemberModules(force=false){
       </div>
     </article>`;
   }).join('') : empty(offline ? 'Belum ada buku digital yang tersimpan offline di perangkat ini.' : 'Belum ada buku digital.');
-
+ 
   if(offline){
     root.innerHTML=`
       <div style="background:#fffbeb;border:1px solid #fde68a;padding:12px 14px;border-radius:10px;margin-bottom:16px;color:#78350f;font-size:13.5px">
@@ -1907,7 +1957,7 @@ function renderMemberModules(force=false){
     `;
     return;
   }
-
+ 
   const bookOrders=state.alkesOrders.filter(o=>(o.items||[]).some(i=>String(i.name||'').startsWith('[Buku Fisik]')));
   const ordersHtml=bookOrders.length ? bookOrders.map(o=>`
     <div style="padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin-top:8px;background:#f8fafc">
@@ -1916,7 +1966,7 @@ function renderMemberModules(force=false){
       ${o.note?`<small class="muted">Catatan/Resi: ${esc(o.note)}</small>`:''}
     </div>
   `).join('') : empty('Belum ada pesanan buku fisik.');
-
+ 
   root.innerHTML=`
     <div class="row spread" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">
       <h2 style="margin:0">Buku Digital & Pemesanan Buku Fisik</h2>
@@ -1930,7 +1980,7 @@ function renderMemberModules(force=false){
     ${ordersHtml}
   `;
 }
-
+ 
 function openOrderPhysicalBookModal(ebookId){
   ready();
   const b=state.ebooks.find(x=>x.id===ebookId);
@@ -1939,14 +1989,14 @@ function openOrderPhysicalBookModal(ebookId){
     <p><b>${esc(b.title)}</b><br>Harga Cetak: <b style="color:#087b4b">${money(b.physicalPrice)}</b> / eksemplar</p>
     ${paymentInstructionBox()}
     <form data-form="order-physical-book" data-alkes="${esc(b.physicalAlkesId)}">
-      ${field('Jumlah Eksemplar','qty','number','1','required min="1" max="50" step="1"')}
+      ${field('Jumlah Eksemplar','qty','number','1','required min="1" max="500" step="1"')}
       ${area('Alamat Pengiriman Lengkap & No. WhatsApp','shippingNote',profile?.address||'','required maxlength="500" placeholder="Nama penerima, alamat lengkap, kecamatan, kab/kota, kode pos, No. WA"')}
       ${field('Bukti Pembayaran QRIS / Transfer','proof','file','','required accept="image/jpeg,image/png,image/webp"')}
       ${submit('Kirim Pesanan Buku Fisik','green')}
     </form>
   `);
 }
-
+ 
 function openEbookReader(book){
   const overlay=$('#ebook-reader');
   activeReaderBookId=book.id;
@@ -1977,14 +2027,14 @@ function closeEbookReader(){
     refreshSection(false);
   }
 }
-
+ 
 function openDistributeEbookModal(ebookId){
   adminOnly();
   const book=state.ebooks.find(x=>x.id===ebookId);
   if(!book)throw new Error('Data buku digital tidak ditemukan.');
   const batches=[...new Set(state.users.map(u=>String(u.batch||'').trim()).filter(Boolean))];
   const approvedUsers=state.users.filter(u=>u.status==='approved');
-
+ 
   modal(`Distribusi Buku: ${esc(book.title)}`,`
     <p style="font-size:13px;color:#475569;margin-top:0">
       Membagikan buku digital ke banyak peserta sekaligus <b>tanpa unggah ulang</b>.
@@ -2000,7 +2050,7 @@ function openDistributeEbookModal(ebookId){
           <option value="users">Pilih Per Orang (Multi-Peserta)</option>
         </select>
       </div>
-
+ 
       <div id="dist-box-batch" class="field" hidden>
         <label for="dist-batch">Pilih Angkatan / Kelas</label>
         <select id="dist-batch" name="batch">
@@ -2011,7 +2061,7 @@ function openDistributeEbookModal(ebookId){
           }).join('')}
         </select>
       </div>
-
+ 
       <div id="dist-box-program" class="field" hidden>
         <label for="dist-program">Pilih Program Pelatihan</label>
         <select id="dist-program" name="programId">
@@ -2019,7 +2069,7 @@ function openDistributeEbookModal(ebookId){
           ${state.programs.map(p=>`<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}
         </select>
       </div>
-
+ 
       <div id="dist-box-users" class="field" hidden>
         <div class="row spread" style="margin-bottom:6px">
           <label style="margin:0">Centang Peserta Penerima (${approvedUsers.length})</label>
@@ -2037,12 +2087,12 @@ function openDistributeEbookModal(ebookId){
           `).join('')||empty('Belum ada peserta aktif.')}
         </div>
       </div>
-
+ 
       ${submit('Bagikan Buku Sekarang','green')}
     </form>
   `);
 }
-
+ 
 function renderModuleAdmin(){
   const uniqueBooks=[];
   const seenSources=new Set();
@@ -2053,7 +2103,7 @@ function renderModuleAdmin(){
       uniqueBooks.push(b);
     }
   }
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Distribusi Buku Digital & Edisi Fisik</h2>
     <div class="card" style="margin-bottom:18px">
@@ -2068,7 +2118,7 @@ function renderModuleAdmin(){
         ${submit('Simpan & Publikasikan Buku','green')}
       </form>
     </div>
-
+ 
     ${uniqueBooks.length ? `
       <div class="card" style="margin-bottom:18px;border-left:4px solid #087b4b">
         <h3 style="margin-top:0">2. Bagikan Ulang Buku Terunggah (Multi-Target)</h3>
@@ -2084,7 +2134,7 @@ function renderModuleAdmin(){
         </div>
       </div>
     ` : ''}
-
+ 
     <h3 class="section-title">Daftar Distribusi Buku Aktif (${state.ebooks.length} Entri)</h3>
     <div class="cards">${state.ebooks.map(b=>{
       const targetUser=state.users.find(u=>u.id===b.userId);
@@ -2103,7 +2153,7 @@ function renderModuleAdmin(){
     }).join('')||empty('Belum ada buku digital.')}</div>
   `;
 }
-
+ 
 /* ============================================================================
 2B. BIMBINGAN UJI KOMPETENSI (UKOM) PERAWAT (PESERTA & ADMIN)
    ============================================================================ */
@@ -2114,7 +2164,7 @@ const UKOM_STEPS=[
   {key:'tryout_cbt',label:'4. Simulasi Tryout CBT Nasional (180 Soal / 180 Menit)'},
   {key:'siap_ukom',label:'5. Bedah Soal & Kesiapan Ujian Kompetensi (Kompeten)'}
 ];
-
+ 
 function renderMemberUKOM(force=false){
   const ukomPrograms=state.programs.filter(p=>p.kind==='ukom'&&HauraFinance.programFee(p)>0);
   const myUkom=state.enrollments.filter(enr=>{
@@ -2122,7 +2172,7 @@ function renderMemberUKOM(force=false){
     return prog?.kind==='ukom' || enr.kind==='ukom';
   });
   if(!shouldRender('ukom', {ukomPrograms, myUkom}, force)) return;
-
+ 
   const myUkomHtml=myUkom.length ? myUkom.map(enr=>{
     const prog=state.programs.find(p=>p.id===enr.programId);
     const title=enr.programTitle||prog?.title||'Bimbingan UKOM Perawat';
@@ -2130,7 +2180,7 @@ function renderMemberUKOM(force=false){
     const bill=HauraFinance.billingBreakdown(enr);
     const hasPending=bill.pendingPayments.length>0;
     const chk=enr.ukomChecklist||{};
-
+ 
     return `<article class="card" style="border-left:4px solid #082740">
       <div class="row spread" style="flex-wrap:wrap;gap:6px">
         <b>${esc(title)}</b>
@@ -2162,7 +2212,7 @@ function renderMemberUKOM(force=false){
       </div>
     </article>`;
   }).join('') : empty('Anda belum terdaftar pada kelas Bimbingan UKOM.');
-
+ 
   const pkgHtml=ukomPrograms.map(p=>{
     const joined=myUkom.some(e=>e.programId===p.id);
     const fee=HauraFinance.programFee(p), minDp=HauraFinance.programMinDp(p);
@@ -2173,7 +2223,7 @@ function renderMemberUKOM(force=false){
       <button class="button green" data-action="enroll" data-id="${esc(p.id)}" ${joined?'disabled':''}>${joined?'Sudah Terdaftar':'Daftar Bimbingan UKOM'}</button>
     </article>`;
   }).join('')||empty('Belum ada paket Bimbingan UKOM tersedia.');
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Bimbingan Uji Kompetensi (UKOM) Perawat</h2>
     <div class="stack" style="margin-bottom:24px">${myUkomHtml}</div>
@@ -2181,7 +2231,7 @@ function renderMemberUKOM(force=false){
     <div class="cards">${pkgHtml}</div>
   `;
 }
-
+ 
 function openUkomProgressModal(enrollmentId){
   const enr=state.enrollments.find(e=>e.id===enrollmentId);
   if(!enr)throw new Error('Data bimbingan UKOM tidak ditemukan.');
@@ -2201,7 +2251,7 @@ function openUkomProgressModal(enrollmentId){
     </form>
   `);
 }
-
+ 
 function renderUKOMAdmin(force=false){
   const ukomPrograms=state.programs.filter(p=>p.kind==='ukom');
   const ukomEnrs=state.enrollments.filter(enr=>{
@@ -2209,7 +2259,7 @@ function renderUKOMAdmin(force=false){
     return prog?.kind==='ukom' || enr.kind==='ukom';
   });
   if(!shouldRender('ukom-admin', {ukomPrograms, ukomEnrs, users: state.users.map(u=>[u.id,u.name,u.fullTitleName,u.phone])}, force)) return;
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Kelola Bimbingan Uji Kompetensi (UKOM)</h2>
     <details class="card" style="margin-bottom:18px">
@@ -2229,7 +2279,7 @@ function renderUKOMAdmin(force=false){
         </article>
       `).join('')}</div>
     </details>
-
+ 
     <h3 class="section-title">Peserta Bimbingan UKOM (${ukomEnrs.length})</h3>
     <div class="stack">${ukomEnrs.length ? ukomEnrs.map(enr=>{
       const u=state.users.find(x=>x.id===enr.userId);
@@ -2258,7 +2308,7 @@ function renderUKOMAdmin(force=false){
     }).join('') : empty('Belum ada peserta Bimbingan UKOM.')}</div>
   `;
 }
-
+ 
 function openReviewUkomModal(enrollmentId){
   const enr=state.enrollments.find(e=>e.id===enrollmentId);
   if(!enr)throw new Error('Data tidak ditemukan.');
@@ -2278,7 +2328,7 @@ function openReviewUkomModal(enrollmentId){
     </form>
   `);
 }
-
+ 
 /* ============================================================================
 3. BIMBINGAN PENGAJUAN PRAKTIK MANDIRI KEPERAWATAN (PMK)
    ============================================================================ */
@@ -2289,7 +2339,7 @@ const PMK_STEPS=[
   {key:'sop',label:'4. Dokumen SOP Pelayanan, Rekam Medis & Limbah Medis'},
   {key:'sipp',label:'5. Pengajuan Izin SIPP (Dinas Kesehatan / OSS)'}
 ];
-
+ 
 function renderMemberPMK(force=false){
   const pmkPrograms=state.programs.filter(p=>p.kind==='pmk'&&HauraFinance.programFee(p)>0);
   const myPmk=state.enrollments.filter(enr=>{
@@ -2297,7 +2347,7 @@ function renderMemberPMK(force=false){
     return prog?.kind==='pmk' || enr.kind==='pmk';
   });
   if(!shouldRender('pmk', {pmkPrograms, myPmk}, force)) return;
-
+ 
   const myPmkHtml=myPmk.length ? myPmk.map(enr=>{
     const prog=state.programs.find(p=>p.id===enr.programId);
     const title=enr.programTitle||prog?.title||'Bimbingan Praktik Mandiri Keperawatan';
@@ -2305,7 +2355,7 @@ function renderMemberPMK(force=false){
     const bill=HauraFinance.billingBreakdown(enr);
     const hasPending=bill.pendingPayments.length>0;
     const chk=enr.pmkChecklist||{};
-
+ 
     return `<article class="card" style="border-left:4px solid #087b4b">
       <div class="row spread" style="flex-wrap:wrap;gap:6px">
         <b>${esc(title)}</b>
@@ -2336,7 +2386,7 @@ function renderMemberPMK(force=false){
       </div>
     </article>`;
   }).join('') : empty('Anda belum terdaftar pada bimbingan Praktik Mandiri Keperawatan.');
-
+ 
   const pkgHtml=pmkPrograms.map(p=>{
     const joined=myPmk.some(e=>e.programId===p.id);
     const fee=HauraFinance.programFee(p), minDp=HauraFinance.programMinDp(p);
@@ -2347,7 +2397,7 @@ function renderMemberPMK(force=false){
       <button class="button green" data-action="enroll" data-id="${esc(p.id)}" ${joined?'disabled':''}>${joined?'Sudah Terdaftar':'Daftar Bimbingan PMK'}</button>
     </article>`;
   }).join('')||empty('Belum ada paket bimbingan PMK tersedia.');
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Bimbingan Pengajuan Praktik Mandiri Keperawatan (PMK)</h2>
     <div class="stack" style="margin-bottom:24px">${myPmkHtml}</div>
@@ -2355,7 +2405,7 @@ function renderMemberPMK(force=false){
     <div class="cards">${pkgHtml}</div>
   `;
 }
-
+ 
 function openPmkDocsModal(enrollmentId){
   const enr=state.enrollments.find(e=>e.id===enrollmentId);
   if(!enr)throw new Error('Data bimbingan tidak ditemukan.');
@@ -2376,7 +2426,7 @@ function openPmkDocsModal(enrollmentId){
     </form>
   `);
 }
-
+ 
 function renderPMKAdmin(force=false){
   const pmkPrograms=state.programs.filter(p=>p.kind==='pmk');
   const pmkEnrs=state.enrollments.filter(enr=>{
@@ -2384,7 +2434,7 @@ function renderPMKAdmin(force=false){
     return prog?.kind==='pmk' || enr.kind==='pmk';
   });
   if(!shouldRender('pmk-admin', {pmkPrograms, pmkEnrs, users: state.users.map(u=>[u.id,u.name,u.fullTitleName,u.phone])}, force)) return;
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Bimbingan Pengajuan Praktik Mandiri Keperawatan</h2>
     <details class="card" style="margin-bottom:18px">
@@ -2404,7 +2454,7 @@ function renderPMKAdmin(force=false){
         </article>
       `).join('')}</div>
     </details>
-
+ 
     <h3 class="section-title">Peserta Bimbingan PMK (${pmkEnrs.length})</h3>
     <div class="stack">${pmkEnrs.length ? pmkEnrs.map(enr=>{
       const u=state.users.find(x=>x.id===enr.userId);
@@ -2431,7 +2481,7 @@ function renderPMKAdmin(force=false){
     }).join('') : empty('Belum ada peserta bimbingan PMK.')}</div>
   `;
 }
-
+ 
 function openReviewPmkModal(enrollmentId){
   const enr=state.enrollments.find(e=>e.id===enrollmentId);
   if(!enr)throw new Error('Data tidak ditemukan.');
@@ -2451,7 +2501,7 @@ function openReviewPmkModal(enrollmentId){
     </form>
   `);
 }
-
+ 
 /* ============================================================================
 4. MENU PO BAJU KESEHATAN (PESERTA & ADMIN)
    ============================================================================ */
@@ -2459,7 +2509,7 @@ function renderMemberBaju(force=false){
   const bajuList=state.alkes.filter(a=>a.kind==='baju');
   const myBajuOrders=state.alkesOrders.filter(o=>(o.items||[]).some(i=>String(i.name||'').startsWith('[PO Baju]')));
   if(!shouldRender('baju', {bajuList, bajuCart, myBajuOrders}, force)) return;
-
+ 
   const itemsHtml=bajuList.length ? bajuList.map(item=>{
     const qty=Number(bajuCart[item.id]||0);
     return `<article class="card">
@@ -2476,7 +2526,7 @@ function renderMemberBaju(force=false){
       </div>
     </article>`;
   }).join('') : empty('Belum ada katalog PO Baju Kesehatan.');
-
+ 
   let total=0;
   const selectedLines=[];
   for(const item of bajuList){
@@ -2487,7 +2537,7 @@ function renderMemberBaju(force=false){
       selectedLines.push(`• ${esc(item.name.replace(/^\[PO Baju\]\s*/,''))} (${q} ${esc(item.unit||'Set')}) = <b>${money(sub)}</b>`);
     }
   }
-
+ 
   const ordersHtml=myBajuOrders.length ? myBajuOrders.map(o=>`
     <div style="padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin-top:8px;background:#f8fafc">
       <div class="row spread"><b>Total: ${money(o.totalAmount)}</b><span class="status ${o.status==='confirmed'?'approved':o.status==='rejected'?'rejected':'pending'}">${o.status==='confirmed'?'Dikonfirmasi / Produksi PO':o.status==='rejected'?'Ditolak':'Menunggu Verifikasi'}</span></div>
@@ -2496,7 +2546,7 @@ function renderMemberBaju(force=false){
       ${o.note?`<small class="muted">Catatan Admin: ${esc(o.note)}</small>`:''}
     </div>
   `).join('') : empty('Belum ada pesanan PO Baju Kesehatan.');
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Pre-Order (PO) Baju Kesehatan</h2>
     <div class="cards" style="margin-bottom:20px">${itemsHtml}</div>
@@ -2519,12 +2569,12 @@ function renderMemberBaju(force=false){
     ${ordersHtml}
   `;
 }
-
+ 
 function renderBajuAdmin(force=false){
   const bajuList=state.alkes.filter(a=>a.kind==='baju');
   const bajuOrders=state.alkesOrders.filter(o=>(o.items||[]).some(i=>String(i.name||'').startsWith('[PO Baju]')));
   if(!shouldRender('baju-admin', {bajuList, bajuOrders, users: state.users.map(u=>[u.id,u.name,u.fullTitleName])}, force)) return;
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Kelola PO Baju Kesehatan</h2>
     <div class="card" style="margin-bottom:18px">
@@ -2538,7 +2588,7 @@ function renderBajuAdmin(force=false){
         ${submit('Tambah Katalog PO Baju','green')}
       </form>
     </div>
-
+ 
     <h3 class="section-title">Katalog PO Baju Aktif (${bajuList.length})</h3>
     <div class="cards" style="margin-bottom:20px">${bajuList.map(b=>`
       <article class="card">
@@ -2548,7 +2598,7 @@ function renderBajuAdmin(force=false){
         <button type="button" class="button small danger" data-action="archive-alkes" data-id="${esc(b.id)}">Arsipkan</button>
       </article>
     `).join('')||empty('Belum ada katalog baju.')}</div>
-
+ 
     <h3 class="section-title">Daftar Pesanan PO Baju (${bajuOrders.length})</h3>
     <div class="stack">${bajuOrders.map(ord=>{
       const u=state.users.find(x=>x.id===ord.userId);
@@ -2568,12 +2618,12 @@ function renderBajuAdmin(force=false){
     }).join('')||empty('Belum ada pesanan PO baju.')}</div>
   `;
 }
-
+ 
 function renderMemberAlkes(force=false){
   const alkesList=state.alkes.filter(a=>!a.kind||a.kind==='alkes');
   const myAlkesOrders=state.alkesOrders.filter(o=>!(o.items||[]).some(i=>String(i.name||'').startsWith('[PO Baju]')||String(i.name||'').startsWith('[Buku Fisik]')));
   if(!shouldRender('alkes-tab', {alkesList, alkesCart, myAlkesOrders}, force)) return;
-
+ 
   const itemsHtml=alkesList.length ? alkesList.map(item=>{
     const qty=Number(alkesCart[item.id]||0);
     return `<article class="card" style="display:flex;flex-direction:column;justify-content:space-between">
@@ -2592,7 +2642,7 @@ function renderMemberAlkes(force=false){
       </div>
     </article>`;
   }).join('') : empty('Belum ada katalog Alkes / BMHP yang tersedia.');
-
+ 
   let total=0;
   const selectedLines=[];
   for(const item of alkesList){
@@ -2603,7 +2653,7 @@ function renderMemberAlkes(force=false){
       selectedLines.push(`• ${esc(item.name)} (${q} ${esc(item.unit||'Set')}) = <b>${money(sub)}</b>`);
     }
   }
-
+ 
   const myOrdersHtml=myAlkesOrders.length ? myAlkesOrders.map(o=>`
     <div style="padding:12px;border:1px solid #e2e8f0;border-radius:10px;margin-top:8px;background:#f8fafc">
       <div class="row spread"><b>Total: ${money(o.totalAmount)}</b><span class="status ${o.status==='confirmed'?'approved':o.status==='rejected'?'rejected':'pending'}">${o.status==='confirmed'?'Dikonfirmasi / Diproses':o.status==='rejected'?'Ditolak':'Menunggu Verifikasi'}</span></div>
@@ -2612,7 +2662,7 @@ function renderMemberAlkes(force=false){
       ${o.note?`<small style="color:#087b4b">Catatan / Resi Admin: ${esc(o.note)}</small>`:''}
     </div>
   `).join('') : empty('Belum ada riwayat pesanan Alkes & BMHP.');
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Katalog & Pemesanan Alkes, Infus & BMHP</h2>
     <p class="muted">Pesan perlengkapan praktik, set infus, instrumen bedah minor, dan bahan habis pakai (BMHP) untuk kebutuhan bimbingan lanjutan maupun praktik mandiri.</p>
@@ -2634,12 +2684,12 @@ function renderMemberAlkes(force=false){
     ${myOrdersHtml}
   `;
 }
-
+ 
 function renderAlkesAdmin(force=false){
   const regularAlkes=state.alkes.filter(a=>!a.kind||a.kind==='alkes');
   const alkesOnlyOrders=state.alkesOrders.filter(o=>!(o.items||[]).some(i=>String(i.name||'').startsWith('[PO Baju]')||String(i.name||'').startsWith('[Buku Fisik]')));
   if(!shouldRender('alkes-admin', {regularAlkes, alkesOnlyOrders, users: state.users.map(u=>[u.id,u.name,u.fullTitleName])}, force)) return;
-
+ 
   $('#portal-content').innerHTML=`
     <h2>Kelola Katalog & Pesanan Alkes / BMHP</h2>
     <div class="card" style="margin-bottom:18px;border-left:4px solid #087b4b">
@@ -2655,7 +2705,7 @@ function renderAlkesAdmin(force=false){
         ${submit('Simpan ke Katalog Alkes','green')}
       </form>
     </div>
-
+ 
     <h3 class="section-title">Katalog Alkes Aktif (${regularAlkes.length})</h3>
     <div class="cards" style="margin-bottom:22px">${regularAlkes.map(a=>`
       <article class="card">
@@ -2669,9 +2719,9 @@ function renderAlkesAdmin(force=false){
         </div>
       </article>
     `).join('')||empty('Belum ada katalog Alkes.')}</div>
-
+ 
     <h3 class="section-title">Pesanan Alkes Masuk (${alkesOnlyOrders.length})</h3>
-    <div class="stack">${alkesOnlyOrders.map(ord=>{
+    <div class="stack">${alkesOnlyOrders.length ? alkesOnlyOrders.map(ord=>{
       const u=state.users.find(x=>x.id===ord.userId);
       return `<article class="card" style="border-left:4px solid ${ord.status==='confirmed'?'#087b4b':'#d97706'}">
         <div class="row spread" style="flex-wrap:wrap;gap:6px">
@@ -2689,7 +2739,7 @@ function renderAlkesAdmin(force=false){
     }).join('')||empty('Belum ada pesanan Alkes.')}</div>
   `;
 }
-
+ 
 /* ============================================================================
 5. SERTIFIKAT PESERTA, KONFIGURASI TTD/PREDIKAT & GENERATOR CETAK MASSAL
    ============================================================================ */
@@ -2715,7 +2765,7 @@ function renderMemberCertificates(force=false){
   }).join('') : empty('Belum ada sertifikat.');
   root.innerHTML=`<h2>Sertifikat Profesional</h2><div class="stack">${html}</div>`;
 }
-
+ 
 function getActionCertPrefix(programId=''){
   const year=new Date().getFullYear();
   const cfg=state.cms?.certConfig||{};
@@ -2723,7 +2773,7 @@ function getActionCertPrefix(programId=''){
   const rawCode=String(ac?.code||'').trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'');
   return rawCode ? `HI/${rawCode}/${year}/` : `HI/${year}/`;
 }
-
+ 
 function nextAutoSerial(offset=0, programId=''){
   const prefix=getActionCertPrefix(programId);
   const cfg=state.cms?.certConfig||{};
@@ -2746,7 +2796,80 @@ function nextAutoSerial(offset=0, programId=''){
   const base=maxNum+1+offset;
   return `${prefix}${String(base).padStart(4,'0')}`;
 }
-
+ 
+function resolveProgramCompetenciesText(programId=''){
+  const cfg=state.cms?.certConfig||{};
+  const progMap=cfg.programCompetencies||{};
+  if(programId && progMap[programId] && String(progMap[programId]).trim()){
+    return String(progMap[programId]).trim();
+  }
+  return String(cfg.backCompetencies||'').trim();
+}
+ 
+function formatCompetencyItemsHtml(rawText){
+  const lines=String(rawText||'')
+    .split(/\r?\n/)
+    .map(l=>l.trim())
+    .filter(Boolean);
+  if(!lines.length){
+    return '<p class="muted" style="font-size:12.5px;margin:6px 0">Belum ada rincian kompetensi lulusan yang diatur.</p>';
+  }
+  const hasExplicitNumber=/^(\d+[\.)]|[-•*])\s*/.test(lines[0]);
+  if(hasExplicitNumber){
+    return `<div style="font-size:12.5px;line-height:1.58;color:#1e293b;margin-top:6px">${lines.map(l=>`<div style="padding:4px 0;border-bottom:1px dashed #e2e8f0">${esc(l)}</div>`).join('')}</div>`;
+  }
+  return `<ol class="cert-comp-list">${lines.map(l=>`<li>${esc(l)}</li>`).join('')}</ol>`;
+}
+ 
+const CERT_PDF_CHUNK_SIZE=50;
+ 
+function updateCertSelectionBadge(){
+  const count=document.querySelectorAll('.cert-pick:checked').length;
+  const badge=$('#cert-selected-count');
+  if(badge){
+    badge.textContent=`Terpilih: ${count} peserta`;
+    badge.style.background=count>CERT_PDF_CHUNK_SIZE?'#fef3c7':'#e6efeb';
+    badge.style.color=count>CERT_PDF_CHUNK_SIZE?'#92400e':'#126744';
+  }
+  const warn=$('#cert-chunk-notice');
+  if(warn)warn.hidden=count<=CERT_PDF_CHUNK_SIZE;
+}
+ 
+function syncCertConfigFormToGenerator(cfgForm){
+  const genForm=$('#certificate-form');
+  if(!cfgForm || !genForm)return;
+  const fd=new FormData(cfgForm);
+  const map=[
+    ['institutionName','heading'],
+    ['subtitle','subtitle'],
+    ['partnerName','partnerName'],
+    ['intro','intro'],
+    ['city','place'],
+    ['bodyTemplate','body'],
+    ['leftSignerName','leftName'],
+    ['leftSignerTitle','leftTitle'],
+    ['signerName','rightName'],
+    ['signerTitle','rightTitle'],
+    ['backTitle','backTitle']
+  ];
+  for(const [srcName,dstName] of map){
+    const val=fd.get(srcName);
+    const dst=genForm.querySelector(`[name="${dstName}"]`);
+    if(dst && val!==null)dst.value=String(val);
+  }
+  const photoChk=genForm.querySelector('[name="showPhoto"]');
+  if(photoChk)photoChk.checked=Boolean(fd.get('showParticipantPhoto'));
+  const backChk=genForm.querySelector('[name="backEnabled"]');
+  if(backChk)backChk.checked=Boolean(fd.get('backEnabled'));
+  const backCompVal=fd.get('backCompetencies');
+  const genBackContent=genForm.querySelector('[name="backContent"]');
+  if(genBackContent && backCompVal!==null){
+    const progId=genForm.querySelector('[name="programSelectId"]')?.value||'';
+    const progSpecific=progId ? String(fd.get('programComp_'+progId)||'').trim() : '';
+    genBackContent.value=progSpecific || String(backCompVal);
+  }
+}
+ 
 function renderCertificateEditor(){
   const paidEnrollments=state.enrollments.filter(e=>HauraFinance.isPaidFull(e));
   const batches=[...new Set(state.users.map(u=>u.batch).filter(Boolean))];
@@ -2756,13 +2879,17 @@ function renderCertificateEditor(){
     if(certFilterBatch!=='ALL' && (u?.batch||'')!==certFilterBatch)return false;
     return true;
   });
-
+ 
   const cfg=state.cms?.certConfig||{};
   const actionCodes=cfg.actionCodes||{};
+  const programCompetencies=cfg.programCompetencies||{};
   const rules=getPredicateRules();
   const selectedProgId=(certFilterProg!=='ALL'?certFilterProg:'') || cfg.defaultProgramId || state.programs[0]?.id || '';
+  const initialBackContent=resolveProgramCompetenciesText(selectedProgId);
+  const backEnabledDefault=cfg.backEnabled!==false;
+  const showPhotoDefault=cfg.showParticipantPhoto!==false;
   const yearNow=new Date().getFullYear();
-
+ 
   const progSelectOpts=`<option value="">— Pilih Pelatihan Tersedia —</option>`+
     state.programs.map(p=>{
       const cCode=actionCodes[p.id]?.code ? ` [${actionCodes[p.id].code}]` : '';
@@ -2772,54 +2899,78 @@ function renderCertificateEditor(){
     state.programs.map(p=>`<option value="${esc(p.id)}" ${certFilterProg===p.id?'selected':''}>${esc(p.title)}</option>`).join('');
   const batchOpts=`<option value="ALL">Semua Angkatan / Kelas</option>`+
     batches.map(b=>`<option value="${esc(b)}" ${certFilterBatch===b?'selected':''}>${esc(b)}</option>`).join('');
-
+ 
   const candidateRows=filteredPaid.length ? filteredPaid.map((e,idx)=>{
     const u=state.users.find(x=>x.id===e.userId);
     const prog=state.programs.find(x=>x.id===e.programId);
     const title=e.programTitle||prog?.title||'Program';
     const alreadyIssued=state.certificates.some(c=>c.enrollmentId===e.id);
     const scInfo=resolveParticipantScoreAndPredicate(e);
-    return `<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0;cursor:pointer">
-      <div style="display:flex;align-items:center;gap:8px">
+    const hasPhoto=Boolean(u?.photoPath);
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:220px">
         <input type="checkbox" class="cert-pick" value="${esc(e.id)}" ${idx===0?'checked':''}>
         <div>
           <b>${esc(u?.fullTitleName||u?.name||e.userId)}</b> <small class="muted">(${esc(u?.batch||'Tanpa Angkatan')})</small><br>
-          <small>${esc(title)} · Nilai: <b>${scInfo.score!==null?esc(scInfo.score):'-'}</b> (${esc(scInfo.predicate||'Belum ada nilai')})</small>
+          <small>${esc(title)} · Nilai: <b>${scInfo.score!==null?esc(scInfo.score):'-'}</b> (${esc(scInfo.predicate||'Belum ada nilai')}) · <span style="color:${hasPhoto?'#087b4b':'#b45309'};font-weight:700">${hasPhoto?'Pas Foto 3×4 Siap':'Belum Ada Foto'}</span></small>
         </div>
+      </label>
+      <div class="row" style="gap:6px">
+        ${u?`<button type="button" class="button small ghost" style="border:1px solid #cbd5e1;color:#082740" data-action="admin-edit-biodata" data-id="${esc(u.id)}">Biodata / Foto</button>`:''}
+        <span class="status ${alreadyIssued?'approved':'pending'}">${alreadyIssued?'Sudah Terbit':'Belum Terbit'}</span>
       </div>
-      <span class="status ${alreadyIssued?'approved':'pending'}">${alreadyIssued?'Sudah Terbit':'Belum Terbit'}</span>
-    </label>`;
+    </div>`;
   }).join('') : empty('Tidak ada peserta lunas pada filter ini.');
-
+ 
   const issuedFiltered=state.certificates.filter(c=>{
     const u=state.users.find(x=>x.id===c.userId);
     if(certFilterProg!=='ALL' && c.programId!==certFilterProg)return false;
     if(certFilterBatch!=='ALL' && (u?.batch||'')!==certFilterBatch)return false;
     return true;
   });
-
+ 
   $('#portal-content').innerHTML=`
-    <h2>Generator & Cetak Sertifikat (Konfigurasi Terpadu & Multi-Kode Tindakan)</h2>
-
+    <h2>Generator & Cetak Sertifikat (Pas Foto 3×4, Logo Mitra, Bolak-Balik & Cetak Massal)</h2>
+ 
     <details class="card" style="margin-bottom:16px">
-      <summary style="font-weight:700;cursor:pointer">Konfigurasi Sertifikat Terpadu (Institusi, Penandatangan, TTD, Stempel, Multi-Kode & Predikat)</summary>
-      <form data-form="save-cert-config" style="margin-top:12px">
+      <summary style="font-weight:700;cursor:pointer">Konfigurasi Sertifikat Terpadu (Mitra, Pas Foto 3×4, Penandatangan Kiri & Kanan, Stempel, Bolak-Balik & Multi-Kode)</summary>
+      <form id="cert-config-form" data-form="save-cert-config" style="margin-top:12px">
         <div class="grid">
           ${field('Nama Institusi Tersimpan','institutionName','text',cfg.institutionName||'HAURA INSTITUTE','maxlength="120"')}
           ${field('Subjudul Institusi Tersimpan','subtitle','text',cfg.subtitle||'Center of Medical Excellence','maxlength="120"')}
         </div>
+ 
+        <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin:10px 0">
+          <b style="color:#082740;font-size:13.5px">Identitas & Logo Institusi Mitra Tersimpan (Opsional)</b>
+          <div class="grid" style="margin-top:8px">
+            ${field('Nama Institusi / Organisasi Mitra Tersimpan','partnerName','text',cfg.partnerName||'','maxlength="140" placeholder="Contoh: DPD PPNI Lombok Tengah / RSUD Provinsi NTB"')}
+            <div class="field">
+              <label for="cfg-partner-logo-file">Upload Gambar Logo Mitra Tersimpan</label>
+              <input id="cfg-partner-logo-file" name="partnerLogoFile" type="file" accept="image/jpeg,image/png,image/webp">
+              <div class="sign-preview-box" style="margin-top:6px">
+                ${cfg.partnerLogoPath?`<img src="./assets/logo.png" data-file="${esc(cfg.partnerLogoPath)}" alt="Logo Mitra">`:'<span class="muted">Belum ada logo mitra tersimpan</span>'}
+              </div>
+              ${cfg.partnerLogoPath?`<button type="button" class="button small danger" data-action="remove-partner-logo" style="margin-top:6px">Hapus Logo Mitra</button>`:''}
+            </div>
+          </div>
+          <label class="check-label" style="margin-top:4px;cursor:pointer">
+            <input type="checkbox" name="showParticipantPhoto" ${showPhotoDefault?'checked':''}>
+            <span><b>Tampilkan Kotak Pas Foto 3×4 Berbingkai di Sisi Kiri Nama Peserta</b> (diambil otomatis dari foto Biodata / ID Card peserta)</span>
+          </label>
+        </div>
+ 
         <div class="grid">
           ${field('Kalimat Pembuka Default','intro','text',cfg.intro||'Diberikan kepada:','maxlength="150"')}
           ${field('Kota Penerbitan Default','city','text',cfg.city||'Lombok Tengah','maxlength="100"')}
         </div>
         <div class="grid">
-          ${field('Nama Penandatangan Tersimpan','signerName','text',cfg.signerName||author,'maxlength="160"')}
-          ${field('Jabatan Penandatangan Tersimpan','signerTitle','text',cfg.signerTitle||'Direktur Haura Institute','maxlength="160"')}
+          ${field('Nama Penandatangan Utama / Kanan Tersimpan','signerName','text',cfg.signerName||author,'maxlength="160"')}
+          ${field('Jabatan Penandatangan Utama / Kanan Tersimpan','signerTitle','text',cfg.signerTitle||'Direktur Haura Institute','maxlength="160"')}
         </div>
-        ${field('NIP / NIRA / No. Induk Penandatangan','signerIdNumber','text',cfg.signerIdNumber||'','maxlength="100"')}
+        ${field('NIP / NIRA / No. Induk Penandatangan Kanan','signerIdNumber','text',cfg.signerIdNumber||'','maxlength="100"')}
         <div class="grid">
-          ${field('Nama Penandatangan Kiri Tersimpan','leftSignerName','text',cfg.leftSignerName||'','maxlength="160" placeholder="Opsional — mis. Ketua Panitia / Pemateri"')}
-          ${field('Jabatan Penandatangan Kiri Tersimpan','leftSignerTitle','text',cfg.leftSignerTitle||'','maxlength="160"')}
+          ${field('Nama Penandatangan Kiri Tersimpan','leftSignerName','text',cfg.leftSignerName||'','maxlength="160" placeholder="Contoh: Ns. Ahmad Fudhali, S.Kep.M.Tr.Kep."')}
+          ${field('Jabatan Penandatangan Kiri Tersimpan','leftSignerTitle','text',cfg.leftSignerTitle||'','maxlength="160" placeholder="Contoh: Master of Trainer / Ketua Panitia"')}
         </div>
         <div class="field">
           <label for="cfg-left-sign-file">Upload Gambar Tanda Tangan (TTD) Kiri Tersimpan</label>
@@ -2830,7 +2981,7 @@ function renderCertificateEditor(){
         </div>
         <div class="grid">
           <div class="field">
-            <label for="cfg-sign-file">Upload Gambar Tanda Tangan (TTD) Tersimpan</label>
+            <label for="cfg-sign-file">Upload Gambar Tanda Tangan (TTD) Kanan Tersimpan</label>
             <input id="cfg-sign-file" name="signatureFile" type="file" accept="image/jpeg,image/png,image/webp">
             <div class="sign-preview-box" style="margin-top:6px">
               ${cfg.signaturePath?`<img src="./assets/logo.png" data-file="${esc(cfg.signaturePath)}" alt="TTD Tersimpan">`:'<span class="muted">Belum ada TTD tersimpan</span>'}
@@ -2845,24 +2996,41 @@ function renderCertificateEditor(){
           </div>
         </div>
         ${area('Redaksi Default Sertifikat (Tetap Bisa Diedit Manual di Form)','bodyTemplate',cfg.bodyTemplate||'Diberikan kepada peserta yang telah menyelesaikan program dan evaluasi dengan baik:','maxlength="3000"')}
-
+ 
+        <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:14px;margin:14px 0">
+          <b style="color:#065f46;font-size:14px">Pengaturan Sertifikat Bolak-Balik (Halaman 2 — Kompetensi Lulusan)</b>
+          <label class="check-label" style="margin:8px 0;cursor:pointer">
+            <input type="checkbox" name="backEnabled" ${backEnabledDefault?'checked':''}>
+            <span><b>Aktifkan Halaman Belakang (Kompetensi Lulusan)</b> — otomatis tampil di Preview & tercetak 2 halaman PDF A4 Landscape (siap duplex)</span>
+          </label>
+          <div class="grid">
+            ${field('Judul Halaman Belakang Default','backTitle','text',cfg.backTitle||'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN','maxlength="160"')}
+            ${field('Subjudul Halaman Belakang Default','backSubtitle','text',cfg.backSubtitle||'Lampiran Transkrip Kompetensi Sertifikat Pelatihan','maxlength="160"')}
+          </div>
+          ${area('Teks / Daftar Poin Kompetensi Lulusan Default (pisahkan tiap poin dengan baris baru / Enter)','backCompetencies',cfg.backCompetencies||'','rows="5" maxlength="5000" placeholder="1. Mampu melakukan pengkajian klinis...&#10;2. Mampu melakukan tindakan keperawatan..."')}
+        </div>
+ 
         <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin:12px 0">
-          <b>Multi-Kode Nomor Sertifikat per Tindakan / Pelatihan</b>
-          <p class="muted" style="font-size:12.5px;margin:4px 0 10px">Isi kode singkat tindakan (misal: <b>WC</b> untuk Wound Care, <b>SUT</b> untuk Suturing, <b>IV</b> untuk Infus). Setiap tindakan memiliki nomor urut mandiri (contoh: <code>HI/WC/${yearNow}/0001</code>).</p>
+          <b>Multi-Kode Nomor Sertifikat & Kompetensi Khusus per Tindakan / Pelatihan</b>
+          <p class="muted" style="font-size:12.5px;margin:4px 0 10px">Isi kode singkat tindakan (misal: <b>WC</b> untuk Wound Care, <b>SUT</b> untuk Suturing, <b>IV</b> untuk Infus) serta daftar kompetensi khusus jika berbeda tiap pelatihan.</p>
           ${state.programs.length ? state.programs.map(p=>{
             const ac=actionCodes[p.id]||{};
             const codeVal=ac.code||'';
+            const compVal=programCompetencies[p.id]||'';
             const previewFmt=codeVal ? `HI/${codeVal}/${yearNow}/0001` : `HI/${yearNow}/0001`;
-            return `<div class="row spread" style="gap:8px;padding:6px 0;border-bottom:1px dashed #e2e8f0;flex-wrap:wrap">
-              <div style="flex:1;min-width:200px">
-                <b style="font-size:13px">${esc(p.title)}</b><br>
-                <small class="muted">Format: <code>${esc(previewFmt)}</code> (Urut terakhir: ${Number(ac.lastSeq||0)})</small>
+            return `<div style="padding:8px 0;border-bottom:1px dashed #cbd5e1">
+              <div class="row spread" style="gap:8px;flex-wrap:wrap">
+                <div style="flex:1;min-width:200px">
+                  <b style="font-size:13px">${esc(p.title)}</b><br>
+                  <small class="muted">Format: <code>${esc(previewFmt)}</code> (Urut terakhir: ${Number(ac.lastSeq||0)})</small>
+                </div>
+                <input type="text" name="actionCode_${esc(p.id)}" value="${esc(codeVal)}" maxlength="16" placeholder="Kode (mis. WC)" style="width:140px;text-transform:uppercase">
               </div>
-              <input type="text" name="actionCode_${esc(p.id)}" value="${esc(codeVal)}" maxlength="16" placeholder="Kode (mis. WC)" style="width:140px;text-transform:uppercase">
+              <textarea name="programComp_${esc(p.id)}" rows="2" maxlength="4000" placeholder="Opsional: Daftar kompetensi lulusan khusus untuk pelatihan ${esc(p.title)} (kosongkan jika memakai kompetensi default di atas)" style="margin-top:6px;font-size:12.5px">${esc(compVal)}</textarea>
             </div>`;
           }).join('') : '<small class="muted">Belum ada program/tindakan terdaftar.</small>'}
         </div>
-
+ 
         <div class="grid">
           ${field('Ambang Predikat Tertinggi (Nilai >=)','minA','number',String(rules.minA),'min="0" max="100" step="1"')}
           ${field('Label Predikat Tertinggi','labelA','text',rules.labelA,'maxlength="60"')}
@@ -2879,22 +3047,26 @@ function renderCertificateEditor(){
         ${submit('Simpan Konfigurasi Sertifikat Permanen','green')}
       </form>
     </details>
-
+ 
     <div class="card" style="margin-bottom:16px">
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:end">
         <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-prog">Filter Program</label><select id="cert-filter-prog">${progFilterOpts}</select></div>
         <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-batch">Filter Angkatan / Kelas</label><select id="cert-filter-batch">${batchOpts}</select></div>
-        <div class="row" style="gap:6px;flex-wrap:wrap">
+        <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+          <span id="cert-selected-count" class="pill">Terpilih: ${filteredPaid.length?1:0} peserta</span>
           <button type="button" class="button small" data-action="cert-select-all">Pilih Semua (${filteredPaid.length})</button>
           <button type="button" class="button small ghost" data-action="cert-unselect-all">Batal Pilih</button>
           <button type="button" class="button small green" data-action="direct-download-selected-certs">↓ Unduh PDF Peserta Tercentang</button>
         </div>
       </div>
-      <div style="max-height:220px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;margin-top:10px;background:#fff">
+      <div id="cert-chunk-notice" class="notice" style="border-radius:8px;margin-top:10px;font-size:12.5px" hidden>
+        <b>Mode Cetak Massal (&gt; 50 Peserta):</b> Sistem mendukung cetak tanpa batas jumlah peserta dan otomatis membagi file unduhan per <b>50 sertifikat</b> per PDF agar ringan, cepat, dan tidak gagal di memori perangkat.
+      </div>
+      <div style="max-height:240px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;margin-top:10px;background:#fff">
         ${candidateRows}
       </div>
     </div>
-
+ 
     <div class="cert-grid">
       <form id="certificate-form" data-form="publish-cert-batch" class="card">
         <div class="field">
@@ -2906,6 +3078,15 @@ function renderCertificateEditor(){
         </div>
         ${field('Nama Institusi','heading','text',cfg.institutionName||'HAURA INSTITUTE','required maxlength="80"')}
         ${field('Subjudul','subtitle','text',cfg.subtitle||'Center of Medical Excellence','maxlength="100"')}
+        ${field('Nama Mitra (opsional)','partnerName','text',cfg.partnerName||'','maxlength="140" placeholder="Nama institusi / organisasi mitra"')}
+        ${field('Logo Mitra (opsional)','partner','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="partner"')}
+        ${field('Logo Utama','main','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="main"')}
+        <div class="field" style="background:#f8fafc;border:1px solid #e2e8f0;padding:8px 10px;border-radius:8px">
+          <label class="check-label" style="cursor:pointer;margin:0">
+            <input type="checkbox" id="cert-show-photo" name="showPhoto" ${showPhotoDefault?'checked':''}>
+            <span><b>Tampilkan Pas Foto 3×4 Berbingkai</b> (otomatis dari Biodata / ID Card peserta)</span>
+          </label>
+        </div>
         ${field('Kalimat Pembuka','intro','text',cfg.intro||'Diberikan kepada:','maxlength="150"')}
         ${field('Redaksi / Isi Teks Sertifikat (Dapat Diubah Manual)','body','text',cfg.bodyTemplate||'Atas partisipasinya dalam program pelatihan:','maxlength="300"')}
         <div class="field">
@@ -2920,20 +3101,35 @@ function renderCertificateEditor(){
         </div>
         ${field('Tempat','place','text',cfg.city||'Lombok Tengah','maxlength="60"')}
         ${field('Tanggal Terbit','issued','date',new Date().toISOString().slice(0,10),'required')}
-        ${field('Logo Utama','main','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="main"')}
-        ${field('Logo Mitra (opsional)','partner','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="partner"')}
-        ${field('Nama Penandatangan Kiri','leftName','text',cfg.leftSignerName||'','maxlength="100"')}
-        ${field('Jabatan Kiri','leftTitle','text',cfg.leftSignerTitle||'','maxlength="100"')}
+        ${field('Nama Penandatangan Kiri','leftName','text',cfg.leftSignerName||'','maxlength="100" placeholder="Contoh: Ns. Ahmad Fudhali, S.Kep.M.Tr.Kep."')}
+        ${field('Jabatan Kiri','leftTitle','text',cfg.leftSignerTitle||'','maxlength="100" placeholder="Contoh: Master of Trainer"')}
         ${field('Tanda Tangan Kiri','left','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="left"')}
         ${field('Nama Penandatangan Kanan','rightName','text',cfg.signerName||author,'maxlength="100"')}
         ${field('Jabatan Kanan','rightTitle','text',cfg.signerTitle||'Direktur Haura Institute','maxlength="100"')}
         ${field('Tanda Tangan Kanan','right','file','','accept="image/jpeg,image/png,image/webp" data-cert-image="right"')}
+ 
+        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;margin:10px 0">
+          <label class="check-label" style="cursor:pointer;margin-bottom:6px">
+            <input type="checkbox" id="cert-back-enabled" name="backEnabled" ${backEnabledDefault?'checked':''}>
+            <span><b>Sertakan Halaman Belakang (Kompetensi Lulusan)</b></span>
+          </label>
+          ${field('Judul Halaman Belakang','backTitle','text',cfg.backTitle||'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN','maxlength="160"')}
+          ${area('Daftar Poin / Teks Kompetensi Lulusan (Halaman 2)','backContent',initialBackContent,'rows="5" maxlength="5000"')}
+        </div>
+ 
         ${submit('Terbitkan & Cetak PDF Terpilih','green')}
-        <p><button class="button" type="button" data-action="preview-pdf">Unduh Preview 1 Halaman PDF</button></p>
+        <p><button class="button" type="button" data-action="preview-pdf">Unduh Preview PDF (Depan & Belakang)</button></p>
       </form>
-      <div class="cert-scroll"><div id="certificate-preview" class="certificate"></div></div>
+      <div class="cert-scroll">
+        <div class="cert-page-badge">Halaman 1 — Tampak Depan Sertifikat (A4 Landscape)</div>
+        <div id="certificate-preview" class="certificate"></div>
+        <div id="certificate-back-wrapper" style="margin-top:18px" ${backEnabledDefault?'':'hidden'}>
+          <div class="cert-page-badge back">Halaman 2 — Tampak Belakang Sertifikat / Kompetensi Lulusan (Siap Cetak Duplex)</div>
+          <div id="certificate-preview-back" class="certificate certificate-back"></div>
+        </div>
+      </div>
     </div>
-
+ 
     <div class="card" style="margin-top:20px">
       <div class="row spread" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
         <h3 style="margin:0">Sertifikat Sudah Terbit (${issuedFiltered.length})</h3>
@@ -2947,7 +3143,7 @@ function renderCertificateEditor(){
         return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
             <input type="checkbox" class="issued-pick" value="${esc(c.id)}">
-            <span><b>${esc(c.serial)}</b> — ${esc(u?.fullTitleName||u?.name||c.userId)} (${esc(c.title)})${c.predicate?` · <b>${esc(c.predicate)}</b>`:''}</span>
+            <span><b>${esc(c.serial)}</b> — ${esc(u?.fullTitleName||u?.name||c.userId)} (${esc(c.title)})${c.predicate?` · <b>${esc(c.predicate)}</b>`:''}${c.backEnabled||c.backImagePath||c.backContent?' · <span class="pill" style="font-size:10.5px;background:#dcfce7;color:#166534">2 Hal (Bolak-Balik)</span>':''}</span>
           </label>
           <div class="row" style="gap:6px">
             <button type="button" class="button small" data-action="verify-cert-preview" data-serial="${esc(c.serial)}">Cek QR</button>
@@ -2957,35 +3153,49 @@ function renderCertificateEditor(){
       }).join('') : empty('Belum ada sertifikat terbit pada filter ini.')}
     </div>
   `;
-
+ 
   (async()=>{
-    const cfgPath=state.cms?.certConfig?.signaturePath;
-    if(cfgPath && !certImages.right && B?.storageConfigured && !isOffline()){
-      try{
-        certImages.right=await B.fileURL(cfgPath);
-        updateCertificate();
-      }catch{}
+    const cfgLatest=state.cms?.certConfig||{};
+    if(cfgLatest.partnerLogoPath && !certImages.partner){
+      const d=await ensureStorageDataUrl(cfgLatest.partnerLogoPath);
+      if(d){certImages.partner=d;updateCertificate();}
     }
-    const leftCfgPath=state.cms?.certConfig?.leftSignaturePath;
-    if(leftCfgPath && !certImages.left && B?.storageConfigured && !isOffline()){
-      try{
-        certImages.left=await B.fileURL(leftCfgPath);
-        updateCertificate();
-      }catch{}
+    if(cfgLatest.signaturePath && !certImages.right){
+      const d=await ensureStorageDataUrl(cfgLatest.signaturePath);
+      if(d){certImages.right=d;updateCertificate();}
     }
-    const stampPath=state.cms?.certConfig?.stampPath;
-    if(stampPath && !certImages.stamp && B?.storageConfigured && !isOffline()){
-      try{
-        certImages.stamp=await B.fileURL(stampPath);
-        updateCertificate();
-      }catch{}
+    if(cfgLatest.leftSignaturePath && !certImages.left){
+      const d=await ensureStorageDataUrl(cfgLatest.leftSignaturePath);
+      if(d){certImages.left=d;updateCertificate();}
+    }
+    if(cfgLatest.stampPath && !certImages.stamp){
+      const d=await ensureStorageDataUrl(cfgLatest.stampPath);
+      if(d){certImages.stamp=d;updateCertificate();}
     }
   })();
-
+ 
+  updateCertSelectionBadge();
   updateCertificate();
 }
-
-function certificateData(){const f=$('#certificate-form');return f?Object.fromEntries(new FormData(f)):{};}
+ 
+function certificateData(){
+  const f=$('#certificate-form');
+  if(!f)return {};
+  const obj=Object.fromEntries(new FormData(f));
+  const backChk=f.querySelector('[name="backEnabled"]');
+  if(backChk)obj.backEnabled=backChk.checked?'on':'';
+  const photoChk=f.querySelector('[name="showPhoto"]');
+  if(photoChk)obj.showPhoto=photoChk.checked?'on':'';
+  return obj;
+}
+ 
+function isBackPageEnabled(c=null, overrideBack=null){
+  if(overrideBack && typeof overrideBack.enabled==='boolean')return overrideBack.enabled;
+  const formObj=c||certificateData();
+  if($('#certificate-form'))return Boolean(formObj.backEnabled);
+  return state.cms?.certConfig?.backEnabled!==false;
+}
+ 
 function resolveCertificateCourseTitle(c, enr, prog){
   const manualOverride=(c.course||'').trim();
   if(manualOverride)return manualOverride;
@@ -2993,8 +3203,8 @@ function resolveCertificateCourseTitle(c, enr, prog){
   if(chosenProg?.title)return chosenProg.title;
   return enr?.programTitle || prog?.title || 'Nama Program Pelatihan';
 }
-
-function updateCertificate(overrideEnr=null, overrideSerial=null){
+ 
+function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=null, overrideOpts=null){
   const el=$('#certificate-preview');if(!el)return;
   const c=certificateData();
   const cfg=state.cms?.certConfig||{};
@@ -3007,47 +3217,238 @@ function updateCertificate(overrideEnr=null, overrideSerial=null){
   const predicateLabel=scoreInfo.predicate || computeAutoPredicate(scoreInfo.score) || 'Memuaskan';
   const predInput=$('#pred');
   if(predInput && !overrideEnr)predInput.value=predicateLabel;
-
+ 
   const activeProgId=enr?.programId || c.programSelectId || '';
   const serial=overrideSerial||c.serial||nextAutoSerial(0,activeProgId);
   const qrDataUrl=makeQrDataUrl(certVerifyURL(serial));
   const issuedFmt=c.issued?new Date(c.issued+'T12:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'}):'';
-  const signerIdHtml=cfg.signerIdNumber ? `<small style="display:block;font-size:9px;color:#475569">${esc(cfg.signerIdNumber)}</small>` : '';
-
-  const sign=(key,name,title,extraHtml='',stampHtml='')=>`<div style="position:relative">${stampHtml}${certImages[key]?`<img src="${esc(certImages[key])}" alt="Tanda tangan">`:'<div class="signature-space"></div>'}<b>${esc(name||'________________________')}</b><span>${esc(title)}</span>${extraHtml}</div>`;
-  const stampTag=certImages.stamp ? `<img src="${esc(certImages.stamp)}" alt="Stempel" style="position:absolute;left:-18px;top:-6px;width:68px;height:68px;object-fit:contain;opacity:.82;pointer-events:none">` : '';
-
-  el.innerHTML=`
-    <div>
-      <div class="cert-logos"><img src="${esc(certImages.main)}" alt="Logo">${certImages.partner?`<img src="${esc(certImages.partner)}" alt="Mitra">`:''}</div>
-      <h2>${esc(c.heading||cfg.institutionName||'HAURA INSTITUTE')}</h2>
-      <span class="cert-sub">${esc(c.subtitle||cfg.subtitle||'Center of Medical Excellence')}</span>
-    </div>
-    <div>
-      <p>${esc(c.intro||cfg.intro||'Diberikan kepada:')}</p>
-      <h3>${esc(u?.fullTitleName||u?.name||'Nama Peserta')}</h3>
-      <p>${esc(u?.institution||'Instansi Peserta')}</p>
-      <p>${esc(c.body||cfg.bodyTemplate||'Atas partisipasinya dalam program pelatihan:')}</p>
-      <div class="cert-course">${esc(courseName)}</div>
-      <div class="cert-predicate">Predikat: ${esc(predicateLabel)}${scoreInfo.score!==null?` (Nilai: ${esc(scoreInfo.score)})`:''}</div>
-    </div>
-    <div style="width:100%">
-      <p>${esc(c.place||cfg.city||'Lombok Tengah')}, ${esc(issuedFmt)}</p>
-      <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px">
-        <div style="text-align:center;min-width:96px">
-          <img src="${qrDataUrl}" alt="QR Verifikasi" style="width:76px;height:76px;border:1px solid #cbd5e1;padding:3px;background:#fff;border-radius:6px">
-          <div style="font-size:8.5px;color:#475569;margin-top:2px">Scan Verifikasi</div>
+  const placeText=String(c.place||cfg.city||'Lombok Tengah').trim();
+  const instName=String(c.heading||cfg.institutionName||'HAURA INSTITUTE').trim();
+  const instSub=String(c.subtitle||cfg.subtitle||'Center of Medical Excellence').trim();
+  const introText=String(c.intro||cfg.intro||'Diberikan kepada:').trim();
+  const bodyText=String(c.body||cfg.bodyTemplate||'Atas partisipasinya dalam program pelatihan:').trim();
+ 
+  const partnerName=String((overrideOpts?.partnerName!==undefined ? overrideOpts.partnerName : (c.partnerName!==undefined ? c.partnerName : cfg.partnerName))||'').trim();
+  const partnerLogoSrc=overrideOpts?.partnerLogoSrc!==undefined ? overrideOpts.partnerLogoSrc : certImages.partner;
+  const hasPartner=Boolean(partnerLogoSrc || partnerName);
+ 
+  const showPhoto=overrideOpts?.showPhoto!==undefined
+    ? Boolean(overrideOpts.showPhoto)
+    : ($('#certificate-form') ? Boolean(c.showPhoto) : (cfg.showParticipantPhoto!==false));
+  const userPhotoPath=u?.photoPath || overrideEnr?.photoPath || '';
+  const cachedPhotoSrc=userPhotoPath ? (storageDataUrlCache.get(userPhotoPath)||'') : '';
+  if(showPhoto && userPhotoPath && !cachedPhotoSrc && !isOffline()){
+    ensureStorageDataUrl(userPhotoPath).then(dUrl=>{
+      if(dUrl)updateCertificate(overrideEnr, overrideSerial, overrideBack, overrideOpts);
+    });
+  }
+ 
+  const photoFrameHtml=showPhoto ? (
+    cachedPhotoSrc
+      ? `<div class="cert-photo-frame" style="width:84px;height:112px;padding:3px;background:#ffffff;border:2px solid #082740;box-shadow:0 3px 10px rgba(8,39,64,.16);border-radius:4px;flex-shrink:0;box-sizing:border-box">
+          <div style="width:100%;height:100%;border:1px solid #c5a059;box-sizing:border-box;overflow:hidden;border-radius:2px;background:#f1f5f9">
+            <img src="${esc(cachedPhotoSrc)}" alt="Pas Foto 3x4" style="width:100%;height:100%;object-fit:cover;object-position:center top;display:block">
+          </div>
+        </div>`
+      : `<div class="cert-photo-frame" style="width:84px;height:112px;padding:3px;background:#ffffff;border:2px solid #082740;box-shadow:0 3px 10px rgba(8,39,64,.10);border-radius:4px;flex-shrink:0;box-sizing:border-box">
+          <div style="width:100%;height:100%;border:1px dashed #94a3b8;box-sizing:border-box;border-radius:2px;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#64748b;font-size:9px;font-weight:700;line-height:1.3;text-align:center;padding:4px">
+            <span>PAS FOTO</span>
+            <span>3 × 4</span>
+          </div>
+        </div>`
+  ) : '';
+ 
+  const headerHtml=hasPartner ? `
+    <div style="width:100%;display:flex;align-items:center;justify-content:center;gap:18px;padding:0 10px">
+      <div style="display:flex;align-items:center;gap:12px;text-align:left;max-width:440px">
+        <img src="${esc(certImages.main)}" alt="Logo Utama" style="height:60px;max-width:110px;object-fit:contain;flex-shrink:0">
+        <div style="min-width:0">
+          <h2 style="margin:0;font-size:21px;letter-spacing:.9px;color:#082740;line-height:1.15">${esc(instName)}</h2>
+          <span class="cert-sub" style="display:block;margin-top:2px;font-size:11px;letter-spacing:.8px;color:#087b4b;font-weight:700">${esc(instSub)}</span>
         </div>
-        <div class="cert-signatures" style="flex:1">${sign('left',c.leftName,c.leftTitle)}${sign('right',c.rightName,c.rightTitle,signerIdHtml,stampTag)}</div>
       </div>
-      <p class="cert-meta">No. ${esc(serial)} · ${esc(c.heading||cfg.institutionName||'Haura Institute')}</p>
+      <div style="width:1.5px;height:52px;background:#cbd5e1;flex-shrink:0"></div>
+      <div style="display:flex;align-items:center;gap:11px;text-align:left;max-width:340px">
+        ${partnerLogoSrc?`<img src="${esc(partnerLogoSrc)}" alt="Logo Mitra" style="height:56px;max-width:110px;object-fit:contain;flex-shrink:0">`:''}
+        <div style="min-width:0">
+          <div style="font-size:9px;font-weight:800;letter-spacing:1px;color:#8f7427;text-transform:uppercase">Mitra Penyelenggara</div>
+          <div style="font-size:14.5px;font-weight:800;color:#082740;line-height:1.2;margin-top:2px">${esc(partnerName||'Institusi Mitra')}</div>
+        </div>
+      </div>
+    </div>
+  ` : `
+    <div style="width:100%">
+      <div class="cert-logos"><img src="${esc(certImages.main)}" alt="Logo"></div>
+      <h2 style="margin:6px 0 2px;font-size:26px;letter-spacing:1.2px;color:#082740">${esc(instName)}</h2>
+      <span class="cert-sub" style="font-size:12px;letter-spacing:1px;color:#087b4b;font-weight:700">${esc(instSub)}</span>
     </div>
   `;
+ 
+  const leftSignerName=String((c.leftName!==undefined && c.leftName!=='' ? c.leftName : cfg.leftSignerName)||'').trim();
+  const leftSignerTitle=String((c.leftTitle!==undefined && c.leftTitle!=='' ? c.leftTitle : cfg.leftSignerTitle)||'').trim();
+  const rightSignerName=String((c.rightName!==undefined && c.rightName!=='' ? c.rightName : (cfg.signerName||author))||author).trim();
+  const rightSignerTitle=String((c.rightTitle!==undefined && c.rightTitle!=='' ? c.rightTitle : (cfg.signerTitle||'Direktur Haura Institute'))||'Direktur Haura Institute').trim();
+  const signerIdHtml=cfg.signerIdNumber ? `<small style="display:block;font-size:10px;color:#475569;margin-top:1px">${esc(cfg.signerIdNumber)}</small>` : '';
+ 
+  const stampTag=certImages.stamp
+    ? `<img src="${esc(certImages.stamp)}" alt="Stempel" style="position:absolute;left:50%;transform:translateX(-95%);top:6px;width:74px;height:74px;object-fit:contain;opacity:.84;pointer-events:none;z-index:2">`
+    : '';
+ 
+  const leftColHtml=`
+    <div class="cert-sign-col cert-sign-left">
+      <div style="font-size:11px;color:#475569;margin-bottom:4px">&nbsp;</div>
+      ${certImages.left?`<img class="sign-img" src="${esc(certImages.left)}" alt="Tanda tangan kiri">`:'<div class="signature-space"></div>'}
+      <b>${esc(leftSignerName||'________________________')}</b>
+      <span>${esc(leftSignerTitle||'')}</span>
+    </div>
+  `;
+ 
+  const centerQrHtml=`
+    <div class="cert-qr-col">
+      <img src="${qrDataUrl}" alt="QR Verifikasi" style="width:76px;height:76px;border:1px solid #cbd5e1;padding:3px;background:#fff;border-radius:6px">
+      <div style="font-size:8.5px;font-weight:700;color:#082740;margin-top:3px">Scan Verifikasi</div>
+      <div style="font-size:8.5px;color:#475569;margin-top:1px;max-width:148px;word-break:break-all">No. ${esc(serial)}</div>
+    </div>
+  `;
+ 
+  const rightColHtml=`
+    <div class="cert-sign-col cert-sign-right">
+      <div style="font-size:11.5px;color:#1e293b;margin-bottom:4px">${esc(placeText)}, ${esc(issuedFmt)}</div>
+      ${stampTag}
+      ${certImages.right?`<img class="sign-img" src="${esc(certImages.right)}" alt="Tanda tangan kanan">`:'<div class="signature-space"></div>'}
+      <b>${esc(rightSignerName)}</b>
+      <span>${esc(rightSignerTitle)}</span>
+      ${signerIdHtml}
+    </div>
+  `;
+ 
+  el.innerHTML=`
+    ${headerHtml}
+    <div style="width:100%;max-width:880px;margin:0 auto">
+      <div style="display:flex;align-items:center;justify-content:center;gap:18px;margin:2px auto 6px;max-width:850px">
+        ${photoFrameHtml}
+        <div style="text-align:${photoFrameHtml?'left':'center'};min-width:0;${photoFrameHtml?'max-width:690px':''}">
+          <p style="margin:0 0 2px;font-size:13px;color:#475569">${esc(introText)}</p>
+          <h3 style="margin:2px 0 4px;font-size:25px;color:#082740;font-weight:800;line-height:1.18;max-width:100%;border-bottom:1.5px solid #082740;padding-bottom:5px">${esc(u?.fullTitleName||u?.name||'Nama Peserta')}</h3>
+          <p style="margin:0;font-size:13.5px;color:#334155;font-weight:600">${esc(u?.institution||'Instansi Peserta')}</p>
+        </div>
+      </div>
+      <p style="margin:4px 0;font-size:13px;color:#334155">${esc(bodyText)}</p>
+      <div class="cert-course" style="font-size:18.5px;font-weight:800;color:#082740;margin:5px 0 5px">${esc(courseName)}</div>
+      <div class="cert-predicate" style="display:inline-block;background:#f0fdf4;border:1px solid #86efac;color:#065f46;padding:4px 14px;border-radius:999px;font-size:12.5px;font-weight:700">Predikat: ${esc(predicateLabel)}${scoreInfo.score!==null?` (Nilai: ${esc(scoreInfo.score)})`:''}</div>
+    </div>
+    <div style="width:100%">
+      <div class="cert-bottom-grid">
+        ${leftColHtml}
+        ${centerQrHtml}
+        ${rightColHtml}
+      </div>
+      <p class="cert-meta" style="margin:5px 0 0;font-size:10px;color:#64748b">No. ${esc(serial)} · ${esc(instName)}${partnerName?` × ${esc(partnerName)}`:''}</p>
+    </div>
+  `;
+ 
+  // Render Halaman 2 (Belakang — Kompetensi Lulusan)
+  const backWrap=$('#certificate-back-wrapper');
+  const backEl=$('#certificate-preview-back');
+  const showBack=isBackPageEnabled(c, overrideBack);
+  if(backWrap)backWrap.hidden=!showBack;
+  if(backEl && showBack){
+    const backTitle=String(overrideBack?.title || c.backTitle || cfg.backTitle || 'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN').trim();
+    const backSubtitle=String(overrideBack?.subtitle || cfg.backSubtitle || 'Lampiran Transkrip Kompetensi Sertifikat Pelatihan').trim();
+    const rawBackContent=overrideBack?.content!==undefined
+      ? String(overrideBack.content)
+      : (c.backContent!==undefined && String(c.backContent).trim()!==''
+          ? String(c.backContent)
+          : resolveProgramCompetenciesText(activeProgId));
+ 
+    const backPhotoThumb=showPhoto && cachedPhotoSrc
+      ? `<div style="width:45px;height:60px;padding:2px;background:#fff;border:1.5px solid #082740;border-radius:3px;flex-shrink:0;box-sizing:border-box">
+          <img src="${esc(cachedPhotoSrc)}" alt="Pas Foto" style="width:100%;height:100%;object-fit:cover;object-position:center top;display:block">
+        </div>`
+      : '';
+ 
+    backEl.innerHTML=`
+      <div class="cert-back-header">
+        <div style="display:flex;align-items:center;gap:12px">
+          <img src="${esc(certImages.main)}" alt="Logo" style="width:48px;height:48px;object-fit:contain">
+          ${partnerLogoSrc?`<img src="${esc(partnerLogoSrc)}" alt="Logo Mitra" style="width:46px;height:46px;object-fit:contain">`:''}
+          <div>
+            <div style="font-size:11px;font-weight:800;letter-spacing:.8px;color:#087b4b">${esc(instName)}${partnerName?` × ${esc(partnerName)}`:''}</div>
+            <h3 style="margin:2px 0;font-size:18px;color:#082740;letter-spacing:.4px">${esc(backTitle)}</h3>
+            <div style="font-size:11.5px;color:#475569">${esc(backSubtitle)}</div>
+          </div>
+        </div>
+        <div style="text-align:right;font-size:11px;color:#475569">
+          <div>Nomor Sertifikat:</div>
+          <b style="color:#082740;font-size:12px">${esc(serial)}</b>
+        </div>
+      </div>
+ 
+      <div class="cert-back-identity" style="display:flex;align-items:center;gap:12px">
+        ${backPhotoThumb}
+        <div style="flex:1;display:grid;grid-template-columns:1fr 1fr;gap:4px 14px">
+          <div><span style="color:#64748b">Nama Peserta:</span> <b>${esc(u?.fullTitleName||u?.name||'Nama Peserta')}</b></div>
+          <div><span style="color:#64748b">Program Pelatihan:</span> <b>${esc(courseName)}</b></div>
+          <div><span style="color:#64748b">Instansi Asal:</span> <b>${esc(u?.institution||'Instansi Peserta')}</b></div>
+          <div><span style="color:#64748b">Hasil Evaluasi:</span> <b>${esc(predicateLabel)}${scoreInfo.score!==null?` (${esc(scoreInfo.score)})`:''}</b></div>
+        </div>
+      </div>
+ 
+      <div class="cert-back-body">
+        <div style="font-size:12px;font-weight:800;color:#082740;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid #e2e8f0;padding-bottom:4px">
+          Rincian Kompetensi Lulusan yang Dicapai:
+        </div>
+        ${formatCompetencyItemsHtml(rawBackContent)}
+      </div>
+ 
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-top:10px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <img src="${qrDataUrl}" alt="QR Verifikasi" style="width:62px;height:62px;border:1px solid #cbd5e1;padding:2px;background:#fff;border-radius:6px">
+          <div style="font-size:10px;color:#475569;line-height:1.4">
+            <b style="color:#082740">Dokumen Terverifikasi Digital</b><br>
+            Pindai QR Code untuk memeriksa keaslian<br>
+            No. ${esc(serial)}
+          </div>
+        </div>
+        <div class="cert-sign-col" style="min-height:105px">
+          <div style="font-size:11px;color:#1e293b;margin-bottom:2px">${esc(placeText)}, ${esc(issuedFmt)}</div>
+          ${stampTag}
+          ${certImages.right?`<img class="sign-img" src="${esc(certImages.right)}" alt="TTD" style="height:48px !important">`:'<div class="signature-space" style="height:48px !important"></div>'}
+          <b>${esc(rightSignerName)}</b>
+          <span>${esc(rightSignerTitle)}</span>
+        </div>
+      </div>
+    `;
+  }
 }
-
-async function captureCertificate(){const {html2canvas}=await import('../vendor/pdf.js');await document.fonts.ready;const node=$('#certificate-preview');await Promise.all([...node.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));return html2canvas(node,{scale:2,backgroundColor:'#fff',useCORS:false,logging:false,windowWidth:1500});}
-async function pdfDownload(source,title){const {jsPDF}=await import('../vendor/pdf.js');const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});pdf.addImage(source,'JPEG',0,0,297,210);pdf.save(`${title.replace(/[^a-z0-9_-]/gi,'_').slice(0,90)}.pdf`);}
-
+ 
+async function captureCertificateNode(node){
+  const {html2canvas}=await import('../vendor/pdf.js');
+  await document.fonts.ready;
+  await Promise.all([...node.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));
+  return html2canvas(node,{scale:2,backgroundColor:'#fff',useCORS:true,logging:false,windowWidth:1500});
+}
+ 
+async function captureCertificate(){
+  return captureCertificateNode($('#certificate-preview'));
+}
+ 
+async function captureCertificateBack(){
+  const backNode=$('#certificate-preview-back');
+  if(!backNode)return null;
+  return captureCertificateNode(backNode);
+}
+ 
+async function pdfDownload(source,title,backSource=null){
+  const {jsPDF}=await import('../vendor/pdf.js');
+  const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+  pdf.addImage(source,'JPEG',0,0,297,210);
+  if(backSource){
+    pdf.addPage('a4','landscape');
+    pdf.addImage(backSource,'JPEG',0,0,297,210);
+  }
+  pdf.save(`${title.replace(/[^a-z0-9_-]/gi,'_').slice(0,90)}.pdf`);
+}
 /* ============================================================================
 6. KOTAK PEMBAYARAN QRIS & MODAL PEMBAYARAN PROGRAM
    ============================================================================ */
@@ -3061,7 +3462,7 @@ function paymentInstructionBox(){
     ${info?`<div style="white-space:pre-wrap;font-size:13px;background:#fff;padding:8px;border-radius:6px;border:1px solid #dcfce7">${esc(info)}</div>`:''}
   </div>`;
 }
-
+ 
 function openPaidEnrollModal(programId){
   const p=state.programs.find(x=>x.id===programId);
   if(!p)throw new Error('Program tidak ditemukan.');
@@ -3077,7 +3478,7 @@ function openPaidEnrollModal(programId){
     </form>
   `);
 }
-
+ 
 function openInstallmentModal(enrollmentId){
   const enr=state.enrollments.find(e=>e.id===enrollmentId);
   if(!enr)throw new Error('Data pendaftaran tidak ditemukan.');
@@ -3093,7 +3494,7 @@ function openInstallmentModal(enrollmentId){
     </form>
   `);
 }
-
+ 
 /* ============================================================================
 7. DISKUSI SBAR (OTOMATIS AKTIF JIKA LUNAS PROGRAM / LANGGANAN) & ALKES
    ============================================================================ */
@@ -3114,14 +3515,14 @@ function renderMemberChatAndAlkes(force=false){
     chatDurationLabel: state.cms.chatDurationLabel
   });
   if(!shouldRender('chat', sig, force)) return;
-
+ 
   const switcher=`
     <div class="row" style="gap:8px;margin-bottom:16px;flex-wrap:wrap">
       <button type="button" class="button ${chatSubTab==='consult'?'green':'ghost'}" data-action="chat-subtab" data-id="consult">Diskusi Klinis (SBAR)</button>
       <button type="button" class="button ${chatSubTab==='alkes'?'green':'ghost'}" data-action="chat-subtab" data-id="alkes">Pemesanan Alkes & BMHP</button>
     </div>
   `;
-
+ 
   if(chatSubTab==='alkes'){
     chatStop?.();chatStop=null;
     const alkesList=state.alkes.filter(a=>!a.kind || a.kind==='alkes');
@@ -3139,7 +3540,7 @@ function renderMemberChatAndAlkes(force=false){
         </div>
       </article>`;
     }).join('') : empty('Belum ada produk alkes tersedia.');
-
+ 
     let total=0;
     const selectedLines=[];
     for(const item of alkesList){
@@ -3150,7 +3551,7 @@ function renderMemberChatAndAlkes(force=false){
         selectedLines.push(`• ${esc(item.name)} (${q} ${esc(item.unit)}) = <b>${money(sub)}</b>`);
       }
     }
-
+ 
     const myOrdersHtml=state.alkesOrders.filter(o=>!(o.items||[]).some(i=>String(i.name||'').startsWith('[PO Baju]')||String(i.name||'').startsWith('[Buku Fisik]'))).map(o=>`
       <div style="padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin-top:8px;background:#f8fafc">
         <div class="row spread"><b>Total: ${money(o.totalAmount)}</b><span class="status ${o.status==='confirmed'?'approved':o.status==='rejected'?'rejected':'pending'}">${o.status==='confirmed'?'Dikonfirmasi':o.status==='rejected'?'Ditolak':'Menunggu Verifikasi'}</span></div>
@@ -3158,7 +3559,7 @@ function renderMemberChatAndAlkes(force=false){
         ${o.note?`<small class="muted">Catatan: ${esc(o.note)}</small>`:''}
       </div>
     `).join('') || empty('Belum ada riwayat pesanan alkes.');
-
+ 
     root.innerHTML=`
       ${switcher}
       <h2>Pemesanan Alkes & BMHP</h2>
@@ -3181,7 +3582,7 @@ function renderMemberChatAndAlkes(force=false){
     `;
     return;
   }
-
+ 
   if(canChat){
     if(!$('#messages')){
       root.innerHTML=`${switcher}<h2>Diskusi Klinis (SBAR)</h2><div id="chat-host"></div>`;
@@ -3189,13 +3590,13 @@ function renderMemberChatAndAlkes(force=false){
     }
     return;
   }
-
+ 
   chatStop?.();chatStop=null;
   const fee=Number(state.cms.chatFee||0);
   const dur=state.cms.chatDurationLabel||'30 Hari';
   const pendingSub=state.chatPayments.find(cp=>cp.status==='pending');
   const rejectedSub=state.chatPayments.find(cp=>cp.status==='rejected');
-
+ 
   root.innerHTML=`
     ${switcher}
     <h2>Paket Langganan Diskusi Klinis (SBAR)</h2>
@@ -3220,7 +3621,7 @@ function renderMemberChatAndAlkes(force=false){
     </div>
   `;
 }
-
+ 
 /* ============================================================================
 8. ADMIN: KEUANGAN, BAYAR TUNAI, KUITANSI, PAKET AKSES, QRIS & ALKES
    ============================================================================ */
@@ -3238,27 +3639,27 @@ function renderFinanceAdmin(force=false){
     cms: {q:state.cms.qrisPath,p:state.cms.paymentInfo,f:state.cms.chatFee,d:state.cms.chatDurationLabel,sg:state.cms.subscriptionGate}
   });
   if(!shouldRender('finance', sig, force)) return;
-
+ 
   const recap=HauraFinance.calculateRecap(state.enrollments, state.chatPayments, state.alkesOrders, state.expenses, financeFilterProgram, state.accessPayments);
   const programOptions=`<option value="ALL" ${financeFilterProgram==='ALL'?'selected':''}>Semua Pemasukan & Program</option>`+
     state.programs.map(p=>`<option value="${esc(p.id)}" ${financeFilterProgram===p.id?'selected':''}>${esc(p.title)}</option>`).join('');
-
+ 
   const filteredEnrollments=(financeFilterProgram==='ALL'
     ? state.enrollments
     : state.enrollments.filter(e=>e.programId===financeFilterProgram)
   ).filter(e=>!HauraFinance.isLegacyFree(e));
-
+ 
   const filteredExpenses=financeFilterProgram==='ALL'
     ? state.expenses
     : state.expenses.filter(x=>x.programId===financeFilterProgram);
-
+ 
   const enrollmentCards=filteredEnrollments.length ? filteredEnrollments.map(enr=>{
     const u=state.users.find(x=>x.id===enr.userId);
     const prog=state.programs.find(x=>x.id===enr.programId);
     const st=HauraFinance.statusLabel(enr);
     const bill=HauraFinance.billingBreakdown(enr);
     const scInfo=resolveParticipantScoreAndPredicate(enr);
-
+ 
     const payRows=(enr.payments||[]).map(p=>`
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;margin-top:6px">
         <div>
@@ -3275,7 +3676,7 @@ function renderFinanceAdmin(force=false){
         </div>
       </div>
     `).join('');
-
+ 
     return `<article class="card" style="border-left:4px solid ${bill.isPaidFull?'#087b4b':'#d97706'}">
       <div class="row spread" style="flex-wrap:wrap;gap:6px">
         <div>
@@ -3299,7 +3700,7 @@ function renderFinanceAdmin(force=false){
       </div>
     </article>`;
   }).join('') : empty('Belum ada peserta pada filter ini.');
-
+ 
   const accessPayCards=state.accessPayments.length ? state.accessPayments.map(ap=>{
     const u=state.users.find(x=>x.id===ap.userId);
     return `<article class="card" style="border-left:4px solid ${ap.status==='confirmed'?'#087b4b':'#d97706'}">
@@ -3311,2329 +3712,1916 @@ function renderFinanceAdmin(force=false){
         </div>
         <div class="row" style="gap:6px">
           <span class="status ${ap.status==='confirmed'?'approved':ap.status==='rejected'?'rejected':'pending'}">${ap.status==='confirmed'?'Aktif':'Pending'}</span>
-          <button class="button small" data-action="review-access-pay" data-id="${esc(ap.id)}">Periksa Bukti</button>
+          <button class="button small" data-action="review-access-pay" data-id="${esc(ap.id)}">Periksa</button>
+          ${ap.status==='confirmed' && ap.receiptNumber?`<button class="button small green" data-action="open-access-receipt" data-id="${esc(ap.id)}">Kuitansi</button>`:''}
         </div>
       </div>
     </article>`;
-  }).join('') : empty('Belum ada pengajuan pembayaran paket akses portal.');
-
+  }).join('') : empty('Belum ada pembayaran paket akses portal.');
+ 
   const chatPayCards=state.chatPayments.length ? state.chatPayments.map(cp=>{
     const u=state.users.find(x=>x.id===cp.userId);
     return `<article class="card" style="border-left:4px solid ${cp.status==='confirmed'?'#087b4b':'#d97706'}">
       <div class="row spread" style="flex-wrap:wrap;gap:6px">
-        <div><b>${esc(u?.fullTitleName||u?.name||cp.userId)}</b> · <b>${money(cp.amount)}</b> (${esc(cp.durationLabel||'30 Hari')})<br><small class="muted">${date(cp.createdAt)}</small></div>
+        <div>
+          <b>${esc(u?.fullTitleName||u?.name||cp.userId)}</b> · <b style="color:#087b4b">${money(cp.amount)}</b> (${esc(cp.durationLabel||'30 Hari')})<br>
+          <small class="muted">${date(cp.createdAt)}</small>
+          ${cp.receiptNumber?` · <small style="color:#087b4b">Kuitansi: <b>${esc(cp.receiptNumber)}</b></small>`:''}
+        </div>
         <div class="row" style="gap:6px">
-          <span class="status ${cp.status==='confirmed'?'approved':cp.status==='rejected'?'rejected':'pending'}">${cp.status==='confirmed'?'Terkonfirmasi':cp.status==='rejected'?'Ditolak':'Pending'}</span>
-          <button class="button small" data-action="review-chat-pay" data-id="${esc(cp.id)}">Periksa Bukti</button>
+          <span class="status ${cp.status==='confirmed'?'approved':cp.status==='rejected'?'rejected':'pending'}">${cp.status==='confirmed'?'Aktif':'Pending'}</span>
+          <button class="button small" data-action="review-chat-pay" data-id="${esc(cp.id)}">Periksa</button>
+          ${cp.status==='confirmed' && cp.receiptNumber?`<button class="button small green" data-action="open-chat-receipt" data-id="${esc(cp.id)}">Kuitansi</button>`:''}
         </div>
       </div>
     </article>`;
-  }).join('') : empty('Belum ada pembayaran langganan diskusi.');
-
-  const alkesOrderCards=state.alkesOrders.length ? state.alkesOrders.map(ord=>{
+  }).join('') : empty('Belum ada langganan diskusi.');
+ 
+  const orderCards=state.alkesOrders.length ? state.alkesOrders.map(ord=>{
     const u=state.users.find(x=>x.id===ord.userId);
     return `<article class="card" style="border-left:4px solid ${ord.status==='confirmed'?'#087b4b':'#d97706'}">
       <div class="row spread" style="flex-wrap:wrap;gap:6px">
         <div>
           <b>${esc(u?.fullTitleName||u?.name||ord.userId)}</b> · <b style="color:#087b4b">${money(ord.totalAmount)}</b><br>
           <small>${(ord.items||[]).map(i=>`${esc(i.name)} (${i.qty}x)`).join(', ')}</small><br>
-          <small class="muted">Kirim: ${esc(ord.shippingNote||'-')}</small>
+          <small class="muted">${esc(ord.shippingNote||'')}</small>
+          ${ord.receiptNumber?`<br><small style="color:#087b4b">Kuitansi: <b>${esc(ord.receiptNumber)}</b></small>`:''}
         </div>
         <div class="row" style="gap:6px">
           <span class="status ${ord.status==='confirmed'?'approved':ord.status==='rejected'?'rejected':'pending'}">${ord.status==='confirmed'?'Terkonfirmasi':ord.status==='rejected'?'Ditolak':'Pending'}</span>
-          <button class="button small" data-action="review-alkes-order" data-id="${esc(ord.id)}">Periksa Pesanan</button>
+          <button class="button small" data-action="review-alkes-order" data-id="${esc(ord.id)}">Periksa</button>
+          ${ord.status==='confirmed' && ord.receiptNumber?`<button class="button small green" data-action="open-order-receipt" data-id="${esc(ord.id)}">Kuitansi</button>`:''}
         </div>
       </div>
     </article>`;
-  }).join('') : empty('Belum ada pesanan produk.');
-
-  const expenseRows=filteredExpenses.length ? filteredExpenses.map(x=>{
-    const prog=state.programs.find(p=>p.id===x.programId);
-    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0">
+  }).join('') : empty('Belum ada pesanan alkes / baju / buku fisik.');
+ 
+  const expenseCards=filteredExpenses.length ? filteredExpenses.map(exp=>`
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid #fecdd3;background:#fff1f2;border-radius:8px;margin-top:6px">
       <div>
-        <span class="pill" style="font-size:11px">${esc(x.category)}</span> <b>${esc(x.description)}</b><br>
-        <small class="muted">${esc(prog?.title||'Program')} · ${esc(x.date)}</small>
+        <b>${esc(exp.title)}</b> <small class="muted">(${esc(exp.programTitle||'Umum')})</small><br>
+        <small class="muted">${date(exp.createdAt)}${exp.note?' · '+esc(exp.note):''}</small>
       </div>
-      <div class="row" style="gap:8px">
-        <b style="color:#9f1734">-${money(x.amount)}</b>
-        <button class="button small danger" data-action="delete-expense" data-id="${esc(x.id)}">Hapus</button>
+      <div class="row" style="gap:8px;align-items:center">
+        <b style="color:#9f1734">-${money(exp.amount)}</b>
+        <button type="button" class="button small danger" data-action="delete-expense" data-id="${esc(exp.id)}">Hapus</button>
       </div>
-    </div>`;
-  }).join('') : empty('Belum ada catatan pengeluaran.');
-
-  const regularAlkes=state.alkes.filter(a=>!a.kind||a.kind==='alkes');
-  const gate = state.cms.subscriptionGate || {enabled:false,price:50000,durationDays:365,packageName:'Akses Portal & Modul 1 Tahun'};
-
+    </div>
+  `).join('') : empty('Belum ada catatan pengeluaran.');
+ 
+  const sg = state.cms.subscriptionGate || {enabled:false,price:50000,durationDays:365,packageName:'Akses Portal & Modul 1 Tahun'};
+  const approvedForGate = state.users.filter(u=>u.status==='approved');
+ 
   $('#portal-content').innerHTML=`
-    <div class="row spread" style="flex-wrap:wrap;gap:10px;margin-bottom:14px">
-      <h2 style="margin:0">Keuangan, Tunai, Kuitansi, Paket Akses & Evaluasi</h2>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
-        <button type="button" class="button small green" data-action="direct-cash-enroll-modal">+ Daftar & Bayar Tunai Peserta</button>
-        <div class="field" style="margin:0;min-width:220px">
-          <select id="finance-filter">${programOptions}</select>
+    <div class="row spread" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px">
+      <h2 style="margin:0">Rekapitulasi Keuangan, Kuitansi & Langganan Akses</h2>
+      <button type="button" class="button small" data-action="open-receipt-check">🔍 Cek Keaslian Kuitansi</button>
+    </div>
+ 
+    <div class="card" style="margin-bottom:18px;background:#f8fafc">
+      <div class="row" style="gap:10px;align-items:end;flex-wrap:wrap">
+        <div class="field" style="margin:0;flex:1;min-width:240px">
+          <label for="finance-filter-program">Filter Rekap & Rincian per Program</label>
+          <select id="finance-filter-program">${programOptions}</select>
         </div>
       </div>
+ 
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-top:14px">
+        <div class="card" style="padding:12px;background:#f0fdf4;border:1px solid #bbf7d0"><small style="color:#166534">Total Pemasukan Sah</small><div style="font-size:17px;font-weight:800;color:#087b4b;margin-top:4px">${money(recap.totalIncome)}</div></div>
+        <div class="card" style="padding:12px"><small class="muted">Pelatihan (DP + Lunas)</small><div style="font-size:15px;font-weight:700;margin-top:4px">${money(recap.programIncome)}</div></div>
+        <div class="card" style="padding:12px"><small class="muted">Paket Akses & Chat</small><div style="font-size:15px;font-weight:700;margin-top:4px">${money(recap.accessIncome + recap.chatIncome)}</div></div>
+        <div class="card" style="padding:12px"><small class="muted">Alkes, PO Baju & Buku</small><div style="font-size:15px;font-weight:700;margin-top:4px">${money(recap.alkesIncome)}</div></div>
+        <div class="card" style="padding:12px"><small class="muted">Piutang (Sisa Tagihan)</small><div style="font-size:16px;font-weight:700;color:#b45309;margin-top:4px">${money(recap.totalReceivable)}</div></div>
+        <div class="card" style="padding:12px;background:#fff1f2;border:1px solid #fecdd3"><small style="color:#9f1734">Total Pengeluaran</small><div style="font-size:16px;font-weight:700;color:#9f1734;margin-top:4px">${money(recap.totalExpense)}</div></div>
+        <div class="card" style="padding:12px;background:#eff6ff;border:1px solid #bfdbfe"><small style="color:#1e40af">Saldo Kas Bersih</small><div style="font-size:17px;font-weight:800;color:#1d4ed8;margin-top:4px">${money(recap.netCash)}</div></div>
+      </div>
     </div>
-
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-bottom:18px">
-      <div class="card" style="padding:12px"><small class="muted">Peserta (Daftar / DP / Lunas)</small><div style="font-size:18px;font-weight:700;margin-top:4px">${recap.totalSubmissions} / ${recap.confirmedDpCount} / ${recap.paidFullCount}</div><small class="muted">Bukti menunggu: <b>${recap.pendingProofCount}</b></small></div>
-      <div class="card" style="padding:12px"><small class="muted">Kas Masuk Terkonfirmasi</small><div style="font-size:18px;font-weight:700;color:#087b4b;margin-top:4px">${money(recap.confirmedCashIn)}</div><small class="muted">Tunai: ${money(recap.cashMethodIn)} · Transfer: ${money(recap.transferMethodIn)}</small><br><small class="muted">Akses: ${money(recap.accessCashIn)} · Diskusi: ${money(recap.chatCashIn)} · Produk: ${money(recap.alkesCashIn)}</small></div>
-      <div class="card" style="padding:12px"><small class="muted">Total Pengeluaran</small><div style="font-size:18px;font-weight:700;color:#9f1734;margin-top:4px">${money(recap.totalExpense)}</div><small class="muted">BMHP: ${money(recap.bmhp)} · Alkes: ${money(recap.alkes)}</small></div>
-      <div class="card" style="padding:12px;background:#f0fdf4;border:1px solid #86efac"><small style="color:#166534;font-weight:600">Kas Bersih</small><div style="font-size:20px;font-weight:800;color:#14532d;margin-top:4px">${money(recap.netCash)}</div><small class="muted">Sisa piutang peserta: <b>${money(recap.remainingReceivables)}</b></small></div>
-    </div>
-
-    <details class="card" style="margin-bottom:14px">
-      <summary style="font-weight:700;cursor:pointer">Pengaturan Paket Akses Portal Berbayar (${gate.enabled?'AKTIF':'NONAKTIF'})</summary>
-      <form data-form="subscription-gate-config" style="margin-top:12px">
-        <label style="display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:10px;cursor:pointer">
-          <input type="checkbox" name="enabled" ${gate.enabled?'checked':''}> Aktifkan Pembatasan Akses Berbayar (Peserta wajib berlangganan agar dapat masuk ke aplikasi)
-        </label>
-        ${field('Nama Paket Langganan','packageName','text',gate.packageName||'Akses Portal & Modul 1 Tahun','required maxlength="120"')}
-        <div class="row" style="gap:10px;flex-wrap:wrap">
-          <div style="flex:1;min-width:160px">${field('Harga Paket (Rp)','price','number',String(gate.price||50000),'required min="1000" step="1000"')}</div>
-          <div style="flex:1;min-width:160px">${field('Masa Aktif (Hari — 365 = 1 Tahun, 30 = 1 Bulan)','durationDays','number',String(gate.durationDays||365),'required min="1" max="3650"')}</div>
+ 
+    <details class="card" style="margin-bottom:18px;border-left:4px solid #d97706">
+      <summary style="font-weight:700;cursor:pointer">Pengaturan Paket Langganan / Akses Portal & Masa Aktif Peserta (${sg.enabled?'AKTIF':'NONAKTIF'})</summary>
+      <form data-form="save-subscription-gate" style="margin-top:12px">
+        <div class="field">
+          <label class="check-label">
+            <input type="checkbox" name="gateEnabled" ${sg.enabled?'checked':''}>
+            <span><b>Aktifkan Sistem Langganan Akses Portal</b> (jika dicentang, peserta wajib memiliki langganan aktif yang belum kedaluwarsa untuk mengakses portal & buku digital)</span>
+          </label>
+        </div>
+        <div class="grid">
+          ${field('Nama Paket Langganan','packageName','text',sg.packageName||'Akses Portal & Modul 1 Tahun','required maxlength="120"')}
+          ${field('Biaya Langganan (Rp)','gatePrice','number',String(sg.price??50000),'required min="0" step="1000"')}
+          ${field('Masa Aktif Paket (Hari)','durationDays','number',String(sg.durationDays??365),'required min="1" max="3650" step="1"')}
         </div>
         ${submit('Simpan Pengaturan Paket Akses','green')}
       </form>
+      <div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:12px">
+        <b>Masa Aktif Peserta Aktif (${approvedForGate.length})</b>
+        ${approvedForGate.map(u=>{
+          const nowMs=getTrustedTimeMs();
+          const expMs=Number(u.accessExpiresAtMs||0);
+          const isActive=expMs>nowMs;
+          return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed #e2e8f0;font-size:13px;flex-wrap:wrap">
+            <div>
+              <b>${esc(u.fullTitleName||u.name)}</b> <small class="muted">(${esc(u.email)})</small> —
+              ${expMs>0
+                ? `<span style="color:${isActive?'#087b4b':'#9f1734'};font-weight:700">${isActive?'Aktif s/d ':'Kedaluwarsa '}${new Date(expMs).toLocaleDateString('id-ID')}</span>`
+                : '<span class="muted">Belum diatur</span>'
+              }
+            </div>
+            <button type="button" class="button small green" data-action="grant-access-days" data-id="${esc(u.id)}">+ Perpanjang Masa Aktif</button>
+          </div>`;
+        }).join('')||empty('Belum ada peserta aktif.')}
+      </div>
     </details>
-
-    <details class="card" style="margin-bottom:14px">
-      <summary style="font-weight:700;cursor:pointer">Pengaturan QRIS, Rekening & Paket Diskusi</summary>
-      <form data-form="finance-config" style="margin-top:12px">
-        ${state.cms.qrisPath?`<div style="margin-bottom:10px"><img src="./assets/logo.png" data-file="${esc(state.cms.qrisPath)}" alt="QRIS" style="max-width:180px;border-radius:8px;border:1px solid #cbd5e1"><br><button type="button" class="button small danger" data-action="remove-qris" style="margin-top:6px">Hapus QRIS</button></div>`:''}
-        ${field('Upload Gambar QRIS Pembayaran','qris','file','','accept="image/jpeg,image/png,image/webp"')}
-        ${area('Nomor Rekening / E-Wallet','paymentInfo',state.cms.paymentInfo,'maxlength="2000"')}
-        ${field('Biaya Langganan Diskusi SBAR (Rp)','chatFee','number',String(state.cms.chatFee||50000),'required min="0" step="1000"')}
-        ${field('Keterangan Masa Aktif Diskusi','chatDurationLabel','text',state.cms.chatDurationLabel||'30 Hari','maxlength="80"')}
-        ${submit('Simpan Pengaturan Keuangan','green')}
-      </form>
-    </details>
-
-    <details class="card" style="margin-bottom:14px">
-      <summary style="font-weight:700;cursor:pointer">Kelola Katalog Alkes & BMHP (${regularAlkes.length})</summary>
-      <form data-form="add-alkes" style="margin-top:12px">
-        ${field('Nama Alkes / BMHP','name','text','','required maxlength="180"')}
-        ${field('Satuan (Box / Pcs / Set)','unit','text','Set','required maxlength="60"')}
-        ${field('Harga Satuan (Rp)','price','number','','required min="500" step="500"')}
-        ${area('Spesifikasi / Deskripsi Singkat','description','','maxlength="1000"')}
-        ${field('Foto Produk Alkes (opsional)','alkesImg','file','','accept="image/jpeg,image/png,image/webp"')}
-        ${submit('Tambah Produk Alkes','green')}
-      </form>
-      <div class="cards" style="margin-top:12px">${regularAlkes.map(a=>`
-        <article class="card">
-          <b>${esc(a.name)}</b>
-          <p>${money(a.price)} / ${esc(a.unit)}</p>
-          <button type="button" class="button small danger" data-action="archive-alkes" data-id="${esc(a.id)}">Arsipkan</button>
-        </article>
-      `).join('')}</div>
-    </details>
-
+ 
     <details class="card" style="margin-bottom:18px">
-      <summary style="font-weight:700;cursor:pointer">Catat Pengeluaran (BMHP / Alkes / Operasional)</summary>
-      <form data-form="add-expense" style="margin-top:12px">
-        <div class="field"><label for="exp-prog">Program / Unit</label><select id="exp-prog" name="programId" required><option value="">— Pilih Program —</option>${state.programs.map(p=>`<option value="${esc(p.id)}" ${financeFilterProgram===p.id?'selected':''}>${esc(p.title)}</option>`).join('')}</select></div>
-        <div class="field"><label for="exp-cat">Kategori</label><select id="exp-cat" name="category" required><option value="BMHP">BMHP</option><option value="Instrumen/Alkes">Instrumen/Alkes</option><option value="Operasional">Operasional</option></select></div>
-        ${field('Keterangan Pembelanjaan','description','text','','required maxlength="300"')}
-        ${field('Nominal Pengeluaran (Rp)','amount','number','','required min="1" step="500"')}
-        ${field('Tanggal','date','date',new Date().toISOString().slice(0,10),'required')}
-        ${submit('Simpan Pengeluaran')}
+      <summary style="font-weight:700;cursor:pointer">Pengaturan QRIS, Rekening Pembayaran & Tarif Diskusi</summary>
+      <form data-form="finance-settings" style="margin-top:12px">
+        ${field('Upload Gambar QRIS Resmi','qrisFile','file','','accept="image/jpeg,image/png,image/webp"')}
+        ${area('Informasi Rekening Bank / E-Wallet & Instruksi Transfer','paymentInfo',state.cms.paymentInfo||'','maxlength="2000" placeholder="Contoh:\nBank BSI: 7123456789 a.n. Haura Institute\nBCA: 1234567890 a.n. Ahmad Fudhali"')}
+        <div class="grid">
+          ${field('Biaya Langganan Khusus Diskusi (Rp)','chatFee','number',String(state.cms.chatFee??50000),'required min="0" step="1000"')}
+          ${field('Label Masa Aktif Diskusi','chatDurationLabel','text',state.cms.chatDurationLabel||'30 Hari','required maxlength="60"')}
+        </div>
+        ${submit('Simpan Pengaturan Pembayaran','green')}
       </form>
-      <div style="margin-top:14px">${expenseRows}</div>
     </details>
-
-    ${financeFilterProgram==='ALL' ? `
-      <h3 class="section-title">Verifikasi Paket Akses Portal (${state.accessPayments.filter(x=>x.status==='pending').length} Pending)</h3>
-      <div class="stack" style="margin-bottom:18px">${accessPayCards}</div>
-
-      <h3 class="section-title">Verifikasi Langganan Diskusi SBAR (${state.chatPayments.filter(x=>x.status==='pending').length} Pending)</h3>
-      <div class="stack" style="margin-bottom:18px">${chatPayCards}</div>
-
-      <h3 class="section-title">Verifikasi Pesanan Alkes, Buku Fisik & PO Baju (${state.alkesOrders.filter(x=>x.status==='pending').length} Pending)</h3>
-      <div class="stack" style="margin-bottom:18px">${alkesOrderCards}</div>
-    ` : ''}
-
-    <h3 class="section-title">Verifikasi Pembayaran Pelatihan, UKOM & PMK (Transfer & Tunai)</h3>
-    <div class="stack">${enrollmentCards}</div>
+ 
+    <details class="card" style="margin-bottom:18px">
+      <summary style="font-weight:700;cursor:pointer">Catat Pengeluaran Operasional / Pelatihan</summary>
+      <form data-form="add-expense" style="margin-top:12px">
+        ${field('Uraian Pengeluaran','title','text','','required maxlength="160" placeholder="Contoh: Konsumsi Workshop & Cetak Modul"')}
+        ${field('Nominal Pengeluaran (Rp)','amount','number','','required min="1000" step="1000"')}
+        <div class="field"><label for="exp-program">Terkait Program (opsional)</label><select id="exp-program" name="programId"><option value="">— Umum / Operasional —</option>${state.programs.map(p=>`<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}</select></div>
+        ${field('Keterangan Tambahan (opsional)','note','text','','maxlength="300"')}
+        ${submit('Simpan Pengeluaran','danger')}
+      </form>
+      <div style="margin-top:10px">${expenseCards}</div>
+    </details>
+ 
+    <h3 class="section-title">Pembayaran Pendaftaran & Pelunasan Pelatihan / UKOM / PMK (${filteredEnrollments.length})</h3>
+    <div class="stack" style="margin-bottom:22px">${enrollmentCards}</div>
+ 
+    <h3 class="section-title">Pembayaran Paket Akses Portal (${state.accessPayments.length})</h3>
+    <div class="stack" style="margin-bottom:22px">${accessPayCards}</div>
+ 
+    <h3 class="section-title">Langganan Khusus Diskusi SBAR (${state.chatPayments.length})</h3>
+    <div class="stack" style="margin-bottom:22px">${chatPayCards}</div>
+ 
+    <h3 class="section-title">Pesanan Alkes, PO Baju & Buku Fisik (${state.alkesOrders.length})</h3>
+    <div class="stack">${orderCards}</div>
   `;
 }
-
+ 
 function openCashPaymentModal(enrollmentId){
   const enr=state.enrollments.find(e=>e.id===enrollmentId);
   if(!enr)throw new Error('Data pendaftaran tidak ditemukan.');
   const u=state.users.find(x=>x.id===enr.userId);
   const bill=HauraFinance.billingBreakdown(enr);
-  modal('Terima Pembayaran Tunai (Cash)',`
-    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b><br>Program: <b>${esc(enr.programTitle||'Program')}</b></p>
-    <p style="font-size:13.5px">Harga Standar: <b>${money(bill.billedTotal)}</b> · Terbayar: <b>${money(bill.paidAmount)}</b> · Sisa Standar: <b style="color:#b45309">${money(bill.remainingBalance)}</b></p>
-    <form data-form="record-cash-payment" data-enr="${esc(enr.id)}">
-      ${field('Nominal Uang Tunai Diterima (Rp)','amount','number',String(bill.remainingBalance),'required min="0" step="1000"')}
-      <label class="check-label" style="margin:10px 0;background:#ecfdf5;padding:10px;border-radius:8px;border:1px solid #a7f3d0">
-        <input type="checkbox" name="markAsPaidFull" checked>
-        <span><b>Kategorikan LUNAS</b> (meskipun nominal berbeda/diskon dari harga standar)</span>
-      </label>
-      ${field('Catatan Kuitansi / Keterangan Harga Khusus','note','text','Pembayaran tunai lunas','maxlength="300"')}
-      ${submit('Simpan & Terbitkan Kuitansi Tunai','green')}
+  modal('Catat Pembayaran Tunai (Cash)',`
+    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b><br>Program: <b>${esc(enr.programTitle||'Program')}</b><br>Sisa Tagihan: <b style="color:#b45309">${money(bill.remainingBalance)}</b></p>
+    <form data-form="submit-cash-payment" data-id="${esc(enr.id)}">
+      ${field('Nominal Tunai Diterima (Rp)','amount','number',String(bill.remainingBalance),`required min="1000" max="${bill.remainingBalance}" step="1000"`)}
+      ${field('Catatan Penerimaan Tunai (opsional)','note','text','Diterima tunai langsung','maxlength="200"')}
+      ${submit('Konfirmasi Tunai & Terbitkan Kuitansi','green')}
     </form>
   `);
 }
-
-function openDirectCashEnrollModal(){
-  const progs=state.programs.filter(p=>HauraFinance.programFee(p)>0);
-  modal('Daftarkan & Terima Bayar Tunai Peserta',`
-    <form data-form="direct-cash-enroll">
-      <div class="field"><label for="dce-user">Pilih Peserta</label><select id="dce-user" name="userId" required>${userOptions(false)}</select></div>
-      <div class="field"><label for="dce-prog">Pilih Program / UKOM / PMK</label><select id="dce-prog" name="programId" required>
-        <option value="">— Pilih Program —</option>
-        ${progs.map(p=>`<option value="${esc(p.id)}">${esc(p.title)} (Standar: ${money(HauraFinance.programFee(p))})</option>`).join('')}
-      </select></div>
-      ${field('Nominal Tunai Diterima (Rp — bebas sesuai kesepakatan admin)','amount','number','','required min="0" step="1000"')}
-      <label class="check-label" style="margin:10px 0;background:#ecfdf5;padding:10px;border-radius:8px;border:1px solid #a7f3d0">
-        <input type="checkbox" name="markAsPaidFull" checked>
-        <span><b>Langsung Kategorikan LUNAS</b> (Sisa tagihan Rp 0 meskipun nominal berbeda dari harga katalog)</span>
-      </label>
-      ${field('Catatan Kuitansi','note','text','Pendaftaran & pembayaran tunai langsung','maxlength="300"')}
-      ${submit('Simpan & Terbitkan Kuitansi','green')}
-    </form>
-  `);
-}
-
-function openReviewPaymentModal(enrollmentId,paymentId){
-  const enr=state.enrollments.find(e=>e.id===enrollmentId);
-  const pay=(enr?.payments||[]).find(p=>p.id===paymentId);
-  if(!enr||!pay)throw new Error('Data tidak ditemukan.');
-  const u=state.users.find(x=>x.id===enr.userId);
-  const bill=HauraFinance.billingBreakdown(enr);
-  modal('Verifikasi Pembayaran',`
-    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b> · Nominal: <b style="color:#087b4b">${money(pay.amount)}</b></p>
-    <p style="font-size:13px">Harga Standar: <b>${money(bill.billedTotal)}</b> · Sudah Terkonfirmasi: <b>${money(bill.paidAmount)}</b></p>
-    ${pay.proofPath?`<div style="text-align:center;margin:10px 0"><img src="./assets/logo.png" data-file="${esc(pay.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></div>`:''}
-    <label class="check-label" style="margin:10px 0;background:#ecfdf5;padding:10px;border-radius:8px;border:1px solid #a7f3d0">
-      <input type="checkbox" id="reviewMarkAsPaidFull" name="markAsPaidFull">
-      <span><b>Kategorikan LUNAS</b> (meskipun nominal berbeda/diskon dari harga standar)</span>
-    </label>
-    ${field('Catatan Admin','reviewNote','text',pay.note||'','maxlength="300"')}
-    <div class="row" style="gap:8px;margin-top:12px">
-      <button class="button green" data-action="confirm-payment" data-enr="${esc(enr.id)}" data-pay="${esc(pay.id)}">Konfirmasi Sah & Terbitkan Kuitansi</button>
-      <button class="button danger" data-action="reject-payment" data-enr="${esc(enr.id)}" data-pay="${esc(pay.id)}">Tolak Bukti</button>
-    </div>
-  `);
-}
-
-function openReviewAccessPayModal(paymentId){
-  const ap=state.accessPayments.find(x=>x.id===paymentId);
-  if(!ap)throw new Error('Data tidak ditemukan.');
-  const u=state.users.find(x=>x.id===ap.userId);
-  modal('Verifikasi Paket Akses Portal',`
-    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||ap.userId)}</b> · Nominal: <b style="color:#087b4b">${money(ap.amount)}</b> (${ap.durationDays||365} hari)</p>
-    <div style="text-align:center;margin:10px 0"><img src="./assets/logo.png" data-file="${esc(ap.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></div>
-    ${field('Catatan Admin','reviewNote','text',ap.note||'','maxlength="300"')}
-    <div class="row" style="gap:8px;margin-top:12px">
-      <button class="button green" data-action="confirm-access-pay" data-id="${esc(ap.id)}">Konfirmasi & Aktifkan Masa Berlaku</button>
-      <button class="button danger" data-action="reject-access-pay" data-id="${esc(ap.id)}">Tolak</button>
-    </div>
-  `);
-}
-
-function openReviewChatPayModal(paymentId){
-  const cp=state.chatPayments.find(x=>x.id===paymentId);
-  if(!cp)throw new Error('Data tidak ditemukan.');
-  const u=state.users.find(x=>x.id===cp.userId);
-  modal('Verifikasi Langganan Diskusi SBAR',`
-    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||cp.userId)}</b> · Nominal: <b style="color:#087b4b">${money(cp.amount)}</b></p>
-    <div style="text-align:center;margin:10px 0"><img src="./assets/logo.png" data-file="${esc(cp.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></div>
-    ${field('Catatan Admin','reviewNote','text',cp.note||'','maxlength="300"')}
-    <div class="row" style="gap:8px;margin-top:12px">
-      <button class="button green" data-action="confirm-chat-pay" data-id="${esc(cp.id)}">Konfirmasi & Aktifkan Diskusi</button>
-      <button class="button danger" data-action="reject-chat-pay" data-id="${esc(cp.id)}">Tolak</button>
-    </div>
-  `);
-}
-
-function openReviewAlkesOrderModal(orderId){
-  const ord=state.alkesOrders.find(x=>x.id===orderId);
-  if(!ord)throw new Error('Pesanan tidak ditemukan.');
-  const u=state.users.find(x=>x.id===ord.userId);
-  modal('Verifikasi Pesanan',`
-    <p>Pemesan: <b>${esc(u?.fullTitleName||u?.name||ord.userId)}</b> · Total: <b style="color:#087b4b">${money(ord.totalAmount)}</b></p>
-    <p style="font-size:13px">${(ord.items||[]).map(i=>`• ${esc(i.name)} (${i.qty} ${esc(i.unit)}) = ${money(i.subtotal)}`).join('<br>')}</p>
-    <p style="font-size:13px">Keterangan: <b>${esc(ord.shippingNote||'-')}</b></p>
-    <div style="text-align:center;margin:10px 0"><img src="./assets/logo.png" data-file="${esc(ord.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></div>
-    ${field('Catatan / Nomor Resi','reviewNote','text',ord.note||'','maxlength="300"')}
-    <div class="row" style="gap:8px;margin-top:12px">
-      <button class="button green" data-action="confirm-alkes-order" data-id="${esc(ord.id)}">Konfirmasi Pesanan</button>
-      <button class="button danger" data-action="reject-alkes-order" data-id="${esc(ord.id)}">Tolak</button>
-    </div>
-  `);
-}
-
+ 
 function openGradeModal(enrollmentId){
   const enr=state.enrollments.find(e=>e.id===enrollmentId);
-  if(!enr)throw new Error('Data peserta tidak ditemukan.');
+  if(!enr)throw new Error('Data pendaftaran tidak ditemukan.');
   const u=state.users.find(x=>x.id===enr.userId);
-  modal('Nilai Evaluasi / Skor Tryout Peserta',`
-    <p><b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b> · ${esc(enr.programTitle||'Program')}</p>
+  const scInfo=resolveParticipantScoreAndPredicate(enr);
+  const curScore=scInfo.score!==null ? scInfo.score : 85;
+  const curPred=computeAutoPredicate(curScore);
+  modal('Input Nilai Evaluasi',`
+    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b><br>Program: <b>${esc(enr.programTitle||'Program')}</b></p>
     <form data-form="save-grade" data-id="${esc(enr.id)}">
-      ${field('Nilai Evaluasi / Skor Akhir (0 – 100)','score','number',enr.score!==null&&enr.score!==undefined?String(enr.score):'','min="0" max="100" step="0.1"')}
+      ${field('Nilai Evaluasi (0 - 100)','score','number',String(curScore),'required min="0" max="100" step="0.5"')}
+      <div class="field"><label for="grade-pred">Predikat (Otomatis dari Nilai)</label><input id="grade-pred" name="predicate" type="text" readonly value="${esc(curPred)}" style="background:#f1f5f9;font-weight:700;color:#087b4b"></div>
       ${area('Catatan Evaluasi','evaluationNote',enr.evaluationNote||'','maxlength="1000"')}
-      ${submit('Simpan Nilai','green')}
+      ${submit('Simpan Nilai Evaluasi','green')}
     </form>
   `);
 }
-
+ 
+function openReviewPaymentModal(enrollmentId,paymentId){
+  const enr=state.enrollments.find(e=>e.id===enrollmentId);
+  const pay=enr?.payments?.find(p=>p.id===paymentId);
+  if(!enr||!pay)throw new Error('Data pembayaran tidak ditemukan.');
+  const u=state.users.find(x=>x.id===enr.userId);
+  modal('Verifikasi Bukti Pembayaran',`
+    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b><br>Program: <b>${esc(enr.programTitle||'Program')}</b><br>Jenis: <b>${esc(pay.label||'Pembayaran')}</b> · Nominal: <b style="color:#087b4b">${money(pay.amount)}</b></p>
+    ${pay.proofPath?`<p><img src="./assets/logo.png" data-file="${esc(pay.proofPath)}" alt="Bukti Pembayaran" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></p>`:''}
+    <form data-form="verify-payment" data-enr="${esc(enr.id)}" data-pay="${esc(pay.id)}">
+      ${field('Catatan Verifikasi (opsional)','note','text',pay.note||'','maxlength="300"')}
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="submit" name="decision" value="confirm" class="button green">Konfirmasi Sah & Terbitkan Kuitansi</button>
+        <button type="submit" name="decision" value="reject" class="button danger">Tolak Pembayaran</button>
+      </div>
+    </form>
+  `);
+}
+ 
+function openReviewAccessPaymentModal(paymentId){
+  const ap=state.accessPayments.find(x=>x.id===paymentId);
+  if(!ap)throw new Error('Data pembayaran paket akses tidak ditemukan.');
+  const u=state.users.find(x=>x.id===ap.userId);
+  modal('Verifikasi Pembayaran Paket Akses',`
+    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||ap.userId)}</b><br>Paket: <b>${esc(ap.packageName||'Akses Portal')}</b> (${ap.durationDays||365} hari) · Nominal: <b style="color:#087b4b">${money(ap.amount)}</b></p>
+    ${ap.proofPath?`<p><img src="./assets/logo.png" data-file="${esc(ap.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></p>`:''}
+    <form data-form="verify-access-pay" data-id="${esc(ap.id)}">
+      ${field('Catatan (opsional)','note','text',ap.note||'','maxlength="300"')}
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="submit" name="decision" value="confirm" class="button green">Aktifkan Masa Akses & Terbitkan Kuitansi</button>
+        <button type="submit" name="decision" value="reject" class="button danger">Tolak</button>
+      </div>
+    </form>
+  `);
+}
+ 
+function openReviewChatPaymentModal(paymentId){
+  const cp=state.chatPayments.find(x=>x.id===paymentId);
+  if(!cp)throw new Error('Data langganan diskusi tidak ditemukan.');
+  const u=state.users.find(x=>x.id===cp.userId);
+  modal('Verifikasi Langganan Diskusi',`
+    <p>Peserta: <b>${esc(u?.fullTitleName||u?.name||cp.userId)}</b><br>Nominal: <b style="color:#087b4b">${money(cp.amount)}</b> · Durasi: <b>${esc(cp.durationLabel||'30 Hari')}</b></p>
+    ${cp.proofPath?`<p><img src="./assets/logo.png" data-file="${esc(cp.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></p>`:''}
+    <form data-form="verify-chat-pay" data-id="${esc(cp.id)}">
+      ${field('Catatan (opsional)','note','text',cp.note||'','maxlength="300"')}
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="submit" name="decision" value="confirm" class="button green">Aktifkan Diskusi & Terbitkan Kuitansi</button>
+        <button type="submit" name="decision" value="reject" class="button danger">Tolak</button>
+      </div>
+    </form>
+  `);
+}
+ 
+function openReviewAlkesOrderModal(orderId){
+  const ord=state.alkesOrders.find(x=>x.id===orderId);
+  if(!ord)throw new Error('Data pesanan tidak ditemukan.');
+  const u=state.users.find(x=>x.id===ord.userId);
+  modal('Verifikasi Pesanan & Pembayaran',`
+    <p>Pemesan: <b>${esc(u?.fullTitleName||u?.name||ord.userId)}</b><br>Total: <b style="color:#087b4b">${money(ord.totalAmount)}</b><br>Item: ${(ord.items||[]).map(i=>`${esc(i.name)} (${i.qty}x)`).join(', ')}<br>Alamat / Keterangan: <b>${esc(ord.shippingNote||'-')}</b></p>
+    ${ord.proofPath?`<p><img src="./assets/logo.png" data-file="${esc(ord.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></p>`:''}
+    <form data-form="verify-alkes-order" data-id="${esc(ord.id)}">
+      ${field('Catatan / Nomor Resi Pengiriman (opsional)','note','text',ord.note||'','maxlength="300"')}
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="submit" name="decision" value="confirm" class="button green">Konfirmasi Pesanan & Terbitkan Kuitansi</button>
+        <button type="submit" name="decision" value="reject" class="button danger">Tolak Pesanan</button>
+      </div>
+    </form>
+  `);
+}
+ 
+function openEditAlkesModal(alkesId){
+  const item=state.alkes.find(x=>x.id===alkesId);
+  if(!item)throw new Error('Item katalog tidak ditemukan.');
+  modal('Edit Item Katalog Alkes / BMHP',`
+    <form data-form="update-alkes" data-id="${esc(item.id)}">
+      <div class="grid">
+        ${field('Nama Alkes / Infus Set / BMHP','name','text',item.name||'','required maxlength="180"')}
+        ${field('Satuan','unit','text',item.unit||'Set','required maxlength="60"')}
+      </div>
+      ${field('Harga Satuan (Rp)','price','number',String(item.price||0),'required min="500" step="500"')}
+      ${area('Spesifikasi & Kelengkapan Isi','description',item.description||'','maxlength="1000"')}
+      ${field('Ganti Foto Produk (opsional)','alkesImg','file','','accept="image/jpeg,image/png,image/webp"')}
+      ${submit('Simpan Perubahan Katalog','green')}
+    </form>
+  `);
+}
+ 
+/* ============================================================================
+9. VALIDASI PESERTA, ANGKATAN & CMS (TERMASUK BANNER SLIDER & CELENGAN AMAL)
+   ============================================================================ */
 function renderValidation(force=false){
-  const allUsers=state.users.filter(u=>u.id!==me.uid);
-  if(!shouldRender('validation', {valFilterBatch, allUsers}, force)) return;
-  const batches=[...new Set(allUsers.map(u=>u.batch).filter(Boolean))];
-  const list=valFilterBatch==='ALL'?allUsers:allUsers.filter(u=>(u.batch||'')===valFilterBatch);
-
+  const batches=[...new Set(state.users.map(u=>u.batch).filter(Boolean))];
+  const filteredUsers=valFilterBatch==='ALL' ? state.users : state.users.filter(u=>(u.batch||'')===valFilterBatch);
+  if(!shouldRender('validation', {valFilterBatch, batches, users: filteredUsers}, force)) return;
+ 
+  const batchFilterOpts=`<option value="ALL">Semua Angkatan / Kelas</option>`+batches.map(b=>`<option value="${esc(b)}" ${valFilterBatch===b?'selected':''}>${esc(b)}</option>`).join('');
+  const batchDatalist=batches.map(b=>`<option value="${esc(b)}"></option>`).join('');
+ 
   $('#portal-content').innerHTML=`
-    <div class="row spread" style="flex-wrap:wrap;gap:10px;margin-bottom:14px">
-      <h2 style="margin:0">Kelola Peserta, Biodata, Akses & Angkatan</h2>
-      <div class="field" style="margin:0;min-width:220px">
-        <select id="val-batch-filter">
-          <option value="ALL">Semua Angkatan / Kelas (${allUsers.length})</option>
-          ${batches.map(b=>`<option value="${esc(b)}" ${valFilterBatch===b?'selected':''}>${esc(b)}</option>`).join('')}
-        </select>
+    <div class="row spread" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">
+      <h2 style="margin:0">Validasi Peserta & Manajemen Angkatan</h2>
+      <div class="row" style="gap:8px;align-items:center">
+        <label for="val-batch-filter" style="font-size:13px;font-weight:700">Filter Angkatan:</label>
+        <select id="val-batch-filter" style="min-width:190px">${batchFilterOpts}</select>
       </div>
     </div>
-
-    <div class="card" style="margin-bottom:16px">
-      <div class="row spread" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
-        <b style="font-size:14px">Pengaturan Angkatan / Kelas Massal (${list.length} Peserta Tampil)</b>
-        <div class="row" style="gap:6px;flex-wrap:wrap">
-          <button type="button" class="button small" data-action="val-select-all-batch">Centang Semua di Filter Ini (${list.length})</button>
-          <button type="button" class="button small ghost" data-action="val-unselect-all-batch">Batal Centang</button>
-        </div>
-      </div>
-      <form data-form="assign-batch" class="row" style="gap:10px;align-items:end;flex-wrap:wrap">
-        <div class="field" style="margin:0;flex:1;min-width:220px">${field('Atur Nama Angkatan / Kelas untuk Peserta Tercentang','batchName','text','','required maxlength="80" placeholder="Contoh: Angkatan I - 2026"')}</div>
-        ${submit('Terapkan ke Peserta Tercentang','green')}
-      </form>
-    </div>
-
-    <div class="cards">${list.map(u=>{
-      const exp = Number(u.accessExpiresAtMs || 0);
-      const activeSub = u.accessStatus === 'active' && exp > getTrustedTimeMs();
+    <datalist id="admin-batch-list">${batchDatalist}</datalist>
+    <div class="stack">${filteredUsers.map(u=>{
+      const displayName=u.fullTitleName||u.name||u.email;
       return `<article class="card">
-        <div class="row spread" style="align-items:start">
-          <div class="row" style="gap:10px">
-            <input type="checkbox" class="user-batch-pick" value="${esc(u.id)}" style="margin-top:6px">
-            ${img(u.photoPath)}
+        <div class="row spread" style="flex-wrap:wrap;gap:8px">
+          <div class="row" style="align-items:center;gap:12px">
+            ${img(u.photoPath,'avatar','Foto '+esc(displayName))}
             <div>
-              <b>${esc(u.fullTitleName||u.name)}</b><br>
-              <span class="pill" style="font-size:11px">${esc(u.batch||'Belum diatur angkatan')}</span>
-              ${activeSub?`<span class="pill" style="font-size:11px;background:#dcfce7;color:#166534">Akses s/d ${new Date(exp).toLocaleDateString('id-ID')}</span>`:''}
-              <p style="font-size:13px;margin:4px 0">${esc(u.email)}<br>${esc(u.institution||'-')}${u.phone?` · WA: ${esc(u.phone)}`:''}</p>
+              <b>${esc(displayName)}</b> <small class="muted">(${esc(u.email)})</small><br>
+              <small>${u.institution?esc(u.institution):'-'}${u.education?` · ${esc(u.education)}`:''}${u.phone?` · WA: ${esc(u.phone)}`:''}</small><br>
+              <small style="color:#087b4b;font-weight:700">Angkatan: ${esc(u.batch||'Belum diatur')}</small>
             </div>
           </div>
+          <div>${status(u.status)}</div>
         </div>
-        <p>${status(u.status)}</p>
-        <div class="row" style="gap:6px;flex-wrap:wrap">
-          <button class="button green small" data-action="approve-user" data-id="${esc(u.id)}">Aktifkan</button>
-          <button class="button danger small" data-action="reject-user" data-id="${esc(u.id)}">Nonaktifkan</button>
-          <button class="button small" data-action="admin-grant-access" data-id="${esc(u.id)}">Set Masa Akses</button>
-          <button class="button small" data-action="admin-edit-biodata" data-id="${esc(u.id)}">Biodata</button>
-          <button class="button small" data-action="admin-id-card" data-id="${esc(u.id)}">ID Card</button>
-          <button class="button small" data-action="reset-member" data-id="${esc(u.id)}">Reset Password</button>
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
+          <input type="text" class="user-batch-input" data-uid="${esc(u.id)}" list="admin-batch-list" value="${esc(u.batch||'')}" placeholder="Isi angkatan, mis. Angkatan I - 2026" style="max-width:220px;padding:6px 10px;font-size:13px">
+          <button type="button" class="button small" data-action="save-user-batch" data-id="${esc(u.id)}">Simpan Angkatan</button>
+          <button type="button" class="button small" data-action="admin-edit-biodata" data-id="${esc(u.id)}">Biodata & Foto</button>
+          <button type="button" class="button small green" data-action="id-card" data-id="${esc(u.id)}">ID Card</button>
+          <button class="button small green" data-action="user-status" data-id="${esc(u.id)}" data-status="approved">Aktifkan</button>
+          <button class="button small danger" data-action="user-status" data-id="${esc(u.id)}" data-status="rejected">Nonaktifkan</button>
         </div>
       </article>`;
-    }).join('')||empty('Belum ada peserta.')}</div>
+    }).join('')||empty('Belum ada peserta terdaftar.')}</div>
   `;
-  hydrate();
 }
-
-function openGrantAccessModal(userId){
-  const u=state.users.find(x=>x.id===userId);
-  if(!u)throw new Error('Peserta tidak ditemukan.');
-  modal('Atur Masa Aktif Paket Akses Peserta',`
-    <p>Peserta: <b>${esc(u.fullTitleName||u.name||u.id)}</b></p>
-    <form data-form="admin-set-access" data-uid="${esc(u.id)}">
-      ${field('Tambah / Set Masa Aktif (Hari — 365 = 1 Tahun, 0 = Nonaktifkan)','durationDays','number','365','required min="0" max="3650"')}
-      ${submit('Simpan Masa Aktif','green')}
-    </form>
-  `);
-}
-
-/* ============================================================================
-9. CMS BERANDA, GALERI BANNER ATAS, VIDEO AUTOPLAY & KELOLA CELENGAN AMAL
-   ============================================================================ */
+ 
 function renderCMS(){
-  const c=state.cms;
-  const regularPrograms=state.programs.filter(p=>!p.kind||p.kind==='training');
-  const banners=Array.isArray(c.banners)?c.banners:[];
-  const ch=c.charity||{enabled:true,title:'Celengan Amal Haura Institute',description:'',totalCollected:0,totalDistributed:0};
-  const chRecap=HauraFinance.calculateCharityRecap(state.donations, ch);
-
+  const paidPrograms=state.programs.filter(p=>(!p.kind||p.kind==='training')&&HauraFinance.programFee(p)>0);
+  const banners=Array.isArray(state.cms.banners)?state.cms.banners:[];
+  const ch=state.cms.charity||{enabled:true,title:'Celengan Amal Haura Institute',description:'Dana sosial untuk kegiatan kemanusiaan, santunan, dan bakti kesehatan masyarakat.',totalCollected:0,totalDistributed:0};
+  const recap=HauraFinance.calculateCharityRecap(state.donations, ch);
+ 
   $('#portal-content').innerHTML=`
-    <h2>Pengaturan Beranda, Galeri Banner, Celengan Amal & Program</h2>
-
-    <details class="card" style="margin-bottom:16px" open>
-      <summary style="font-weight:700;cursor:pointer">Galeri Foto Banner Atas Beranda (${banners.length} Foto)</summary>
+    <h2>Pengaturan CMS, Banner Galeri, Celengan Amal & Pelatihan</h2>
+    <form data-form="cms" class="card" style="margin-bottom:18px">
+      ${field('Teks Logo / Merek','logoText','text',state.cms.logoText||'HAURA','required maxlength="40"')}
+      ${field('Upload Logo Baru (JPG/PNG/WebP)','logoFile','file','','accept="image/jpeg,image/png,image/webp"')}
+      ${field('Judul Sambutan','welcomeTitle','text',state.cms.welcomeTitle,'required maxlength="120"')}
+      ${area('Deskripsi Sambutan','welcomeText',state.cms.welcomeText,'required maxlength="600"')}
+      ${field('URL Video Beranda (YouTube / Google Drive / MP4)','videoUrl','url',state.cms.videoUrl,'maxlength="300"')}
+      ${field('Upload Video MP4 / WebM Beranda (maks 5 MB)','videoFile','file','','accept="video/mp4,video/webm"')}
+      ${submit('Simpan Pengaturan CMS','green')}
+    </form>
+ 
+    <details class="card" style="margin-bottom:18px" open>
+      <summary style="font-weight:700;cursor:pointer">Kelola Slider Galeri Banner Beranda (${banners.length} Slide)</summary>
       <form data-form="add-banner" style="margin-top:12px">
-        ${field('Upload Foto Kegiatan / Banner (JPG/PNG/WebP — ukuran menyesuaikan otomatis)','bannerFile','file','','required accept="image/jpeg,image/png,image/webp"')}
-        ${field('Judul Singkat Slide (opsional)','title','text','','maxlength="120"')}
-        ${field('Keterangan Singkat (opsional)','caption','text','','maxlength="220"')}
-        ${submit('Tambahkan ke Galeri Banner','green')}
+        ${field('Judul Banner (opsional)','title','text','','maxlength="120" placeholder="Contoh: Workshop Wound Care & Suturing Angkatan IV"')}
+        ${field('Keterangan Singkat (opsional)','caption','text','','maxlength="200" placeholder="Contoh: Pelatihan klinis terstandar bersama praktisi"')}
+        ${field('Upload Gambar Banner (JPG/PNG/WebP, auto-fit)','bannerFile','file','','required accept="image/jpeg,image/png,image/webp"')}
+        ${submit('Tambah Slide Banner','green')}
       </form>
-      <div class="cards" style="margin-top:12px">${banners.map((b,i)=>`
+      <div class="cards" style="margin-top:12px">${banners.map((b,idx)=>`
         <article class="card">
-          <img src="./assets/logo.png" data-file="${esc(b.imagePath)}" alt="${esc(b.title||'Banner')}" style="width:100%;height:120px;object-fit:contain;background:#082740;border-radius:8px;margin-bottom:6px">
-          <b>${esc(b.title||`Slide #${i+1}`)}</b>
-          <p style="font-size:12.5px;margin:4px 0">${esc(b.caption||'')}</p>
-          <button type="button" class="button small danger" data-action="remove-banner" data-id="${esc(b.id)}">Hapus Foto</button>
+          <img src="./assets/logo.png" data-file="${esc(b.imagePath)}" alt="${esc(b.title||'Banner')}" style="width:100%;height:120px;object-fit:cover;border-radius:8px;margin-bottom:8px">
+          <b>${esc(b.title||'Banner #'+(idx+1))}</b>
+          ${b.caption?`<p style="font-size:12.5px;margin:4px 0">${esc(b.caption)}</p>`:''}
+          <button type="button" class="button small danger" data-action="delete-banner" data-id="${esc(b.id)}">Hapus Slide</button>
         </article>
-      `).join('')||empty('Belum ada foto banner atas.')}</div>
+      `).join('')||empty('Belum ada slide banner.')}</div>
     </details>
-
-    <details class="card" style="margin-bottom:16px">
-      <summary style="font-weight:700;cursor:pointer">Kelola Celengan Amal & Penyaluran Sosial (Saldo: ${money(chRecap.balance)})</summary>
-      <form data-form="charity-config" style="margin-top:12px">
-        <label style="display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:10px;cursor:pointer">
-          <input type="checkbox" name="enabled" ${ch.enabled!==false?'checked':''}> Tampilkan Celengan Amal di Halaman Beranda
-        </label>
-        ${field('Judul Celengan Amal','title','text',ch.title||'Celengan Amal Haura Institute','required maxlength="140"')}
-        ${area('Deskripsi Program Amal','description',ch.description||'','maxlength="600"')}
-        ${submit('Simpan Pengaturan Amal','green')}
+ 
+    <details class="card" style="margin-bottom:18px" open>
+      <summary style="font-weight:700;cursor:pointer">Kelola Celengan Amal & Penyaluran Sosial (Saldo Siap Salur: ${money(recap.balance)})</summary>
+      <form data-form="save-charity-settings" style="margin-top:12px">
+        <div class="field">
+          <label class="check-label">
+            <input type="checkbox" name="charityEnabled" ${ch.enabled!==false?'checked':''}>
+            <span><b>Tampilkan Celengan Amal di Halaman Beranda Publik</b></span>
+          </label>
+        </div>
+        ${field('Judul Celengan Amal','charityTitle','text',ch.title||'Celengan Amal Haura Institute','required maxlength="120"')}
+        ${area('Deskripsi Tujuan Amal','charityDesc',ch.description||'','required maxlength="500"')}
+        ${submit('Simpan Pengaturan Celengan Amal','green')}
       </form>
-      <hr style="margin:14px 0;border:0;border-top:1px solid #e2e8f0">
-      <form data-form="distribute-charity">
-        <b>Catat Penyaluran Dana Amal</b>
-        ${field('Nominal Disalurkan (Rp)','amount','number','','required min="1000" step="1000"')}
-        ${field('Tujuan / Penerima Manfaat Penyaluran','distributionTarget','text','','required maxlength="220" placeholder="Contoh: Santunan Anak Yatim & Bakti Sosial Desa Bagu"')}
-        ${submit('Catat Penyaluran Amal')}
-      </form>
-      <div style="margin-top:14px">
-        <b>Konfirmasi Donasi Masuk (${state.donations.filter(d=>d.status==='pending').length} Pending):</b>
-        ${state.donations.map(d=>`
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap">
-            <div>
-              <b>${esc(d.donorName||'Hamba Allah')}</b> · <b style="color:${d.status==='distributed'?'#9f1734':'#087b4b'}">${money(d.amount)}</b>
-              <span class="status ${d.status==='confirmed'||d.status==='distributed'?'approved':d.status==='rejected'?'rejected':'pending'}">${d.status==='distributed'?'Tersalurkan':d.status==='confirmed'?'Terkonfirmasi':d.status==='rejected'?'Ditolak':'Pending'}</span>
-              ${d.note||d.distributionTarget?`<br><small class="muted">${esc(d.distributionTarget||d.note)}</small>`:''}
+ 
+      <div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:12px">
+        <h4 style="margin:0 0 8px">Catat Penyaluran Dana Amal (Saldo Tersedia: <b style="color:#087b4b">${money(recap.balance)}</b>)</h4>
+        <form data-form="distribute-charity">
+          ${field('Nominal Penyaluran (Rp)','amount','number','','required min="1000" step="1000"')}
+          ${field('Tujuan / Bentuk Penyaluran Sosial','target','text','','required maxlength="180" placeholder="Contoh: Santunan Dhuafa & Bakti Kesehatan Desa Bagu"')}
+          ${field('Catatan Tambahan (opsional)','note','text','','maxlength="250"')}
+          ${submit('Catat Penyaluran Amal','green')}
+        </form>
+      </div>
+ 
+      <div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:12px">
+        <h4 style="margin:0 0 8px">Daftar Donasi Masuk & Penyaluran (${state.donations.length})</h4>
+        <div class="stack">${state.donations.map(d=>`
+          <div style="padding:10px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">
+            <div class="row spread" style="flex-wrap:wrap;gap:6px">
+              <div>
+                ${d.status==='distributed'
+                  ? `<b style="color:#9f1734">[Penyaluran] -${money(d.amount)}</b> — ${esc(d.distributionTarget||d.note||'')}`
+                  : `<b style="color:#087b4b">[Donasi] +${money(d.amount)}</b> dari <b>${esc(d.donorName||'Hamba Allah')}</b>`
+                }<br>
+                <small class="muted">${date(d.createdAt)}${d.note&&d.status!=='distributed'?' · '+esc(d.note):''}</small>
+              </div>
+              <div class="row" style="gap:6px">
+                ${d.status==='pending' ? `<button type="button" class="button small" data-action="review-charity" data-id="${esc(d.id)}">Periksa & Konfirmasi</button>` : `<span class="status ${d.status==='confirmed'?'approved':'pending'}">${d.status==='distributed'?'Tersalurkan':d.status==='confirmed'?'Terkonfirmasi':esc(d.status)}</span>`}
+              </div>
             </div>
-            ${d.status==='pending'?`<button type="button" class="button small" data-action="review-donation" data-id="${esc(d.id)}">Periksa Bukti</button>`:''}
           </div>
-        `).join('')||empty('Belum ada transaksi amal.')}
+        `).join('')||empty('Belum ada mutasi celengan amal.')}</div>
       </div>
     </details>
-
-    <form data-form="cms" class="card">
-      ${field('Nama Brand','logoText','text',c.logoText,'required maxlength="30"')}
-      ${c.logoPath?`<div style="margin:8px 0"><img src="./assets/logo.png" data-file="${esc(c.logoPath)}" alt="Logo" style="width:72px;height:72px;object-fit:contain;border:1px solid #cbd5e1;border-radius:8px;padding:4px"><br><button type="button" class="button small danger" data-action="reset-logo" style="margin-top:6px">Kembalikan Logo Default</button></div>`:''}
-      ${field('Ganti Logo Institusi (PNG/JPG/WebP)','logoFile','file','','accept="image/jpeg,image/png,image/webp"')}
-      ${field('Judul Beranda','welcomeTitle','text',c.welcomeTitle,'required maxlength="180"')}
-      ${area('Subjudul Beranda','welcomeText',c.welcomeText,'required maxlength="2000"')}
-      ${c.videoPath?`<div style="margin:8px 0"><small class="muted">Video terunggah aktif (putar otomatis di beranda).</small> <button type="button" class="button small danger" data-action="remove-video">Hapus Video</button></div>`:''}
-      ${field('Upload Video Beranda MP4/WebM (maks 10 MB — putar otomatis)','videoFile','file','','accept="video/mp4,video/webm"')}
-      ${field('Atau URL Video Beranda (Link YouTube atau link .mp4 — putar otomatis)','videoUrl','url',c.videoUrl,'placeholder="https://youtu.be/... atau https://.../video.mp4"')}
-      ${submit('Simpan Pengaturan & Video','green')}
-    </form>
-
-    <h3>Tambah Program Pelatihan</h3>
-    <form data-form="program" class="card">
-      ${field('Nama Program','title','text','','required maxlength="180"')}
-      ${area('Deskripsi','description','','required maxlength="3000"')}
-      ${field('Total Biaya Pelatihan (Rp)','totalFee','number','500000','required min="1000" step="1000"')}
-      ${field('Minimal Bayar Pendaftaran / DP (Rp)','minDownPayment','number','150000','required min="0" step="1000"')}
-      ${submit('Tambah Program')}
-    </form>
-
-    <div class="cards">${regularPrograms.map(p=>{
-      const fee=HauraFinance.programFee(p), minDp=HauraFinance.programMinDp(p);
-      return `<article class="card">
-        <b>${esc(p.title)}</b>
-        <p>${esc(p.description)}</p>
-        <p style="font-size:13px;color:#087b4b">Biaya: <b>${money(fee)}</b> · Min. Daftar: <b>${money(minDp)}</b></p>
-        <button class="button small" data-action="edit-program" data-id="${esc(p.id)}">Edit</button>
-        <button class="button small danger" data-action="archive-program" data-id="${esc(p.id)}">Arsipkan</button>
-      </article>`;
-    }).join('')}</div>
-
-    <h3>Tambah Berita</h3>
-    <form data-form="news" class="card">${field('Judul','title','text','','required maxlength="180"')}${area('Isi','content','','required maxlength="5000"')}${submit('Publikasikan Berita')}</form>
-    <div class="cards">${state.news.map(n=>`<article class="card"><b>${esc(n.title)}</b><button class="button small danger" data-action="archive-news" data-id="${esc(n.id)}">Arsipkan</button></article>`).join('')}</div>
+ 
+    <div class="card" style="margin-bottom:18px">
+      <h3 style="margin-top:0">Tambah Program Pelatihan</h3>
+      <form data-form="program">
+        ${field('Nama Program Pelatihan','title','text','','required maxlength="120"')}
+        ${area('Deskripsi Program','description','','required maxlength="2000"')}
+        ${field('Total Biaya Pelatihan (Rp)','totalFee','number','','required min="1000" step="1000"')}
+        ${field('Minimal Bayar Pendaftaran / DP (Rp)','minDownPayment','number','','required min="0" step="1000"')}
+        ${submit('Simpan Program Pelatihan','green')}
+      </form>
+      <div class="cards" style="margin-top:12px">${paidPrograms.map(p=>`<article class="card"><b>${esc(p.title)}</b><p style="font-size:13px">${money(HauraFinance.programFee(p))} (DP: ${money(HauraFinance.programMinDp(p))})</p><button class="button small danger" data-action="archive-program" data-id="${esc(p.id)}">Arsipkan</button></article>`).join('')||empty('Belum ada program.')}</div>
+    </div>
+ 
+    <div class="card">
+      <h3 style="margin-top:0">Publikasi Berita / Pengumuman</h3>
+      <form data-form="news">
+        ${field('Judul Pengumuman','title','text','','required maxlength="140"')}
+        ${area('Isi Pengumuman','content','','required maxlength="4000"')}
+        ${submit('Publikasikan','green')}
+      </form>
+      <div class="stack" style="margin-top:12px">${state.news.map(n=>`<article class="card"><div class="row spread"><b>${esc(n.title)}</b><button class="button small danger" data-action="delete-news" data-id="${esc(n.id)}">Hapus</button></div><p>${esc(n.content)}</p></article>`).join('')||empty('Belum ada berita.')}</div>
+    </div>
   `;
 }
-
-function openReviewDonationModal(donationId){
-  const don=state.donations.find(x=>x.id===donationId);
-  if(!don)throw new Error('Data donasi tidak ditemukan.');
+ 
+function openReviewCharityModal(donationId){
+  const d=state.donations.find(x=>x.id===donationId);
+  if(!d)throw new Error('Data donasi tidak ditemukan.');
   modal('Verifikasi Donasi Celengan Amal',`
-    <p>Donatur: <b>${esc(don.donorName||'Hamba Allah')}</b> · Nominal: <b style="color:#087b4b">${money(don.amount)}</b></p>
-    ${don.note?`<p style="font-size:13px">Pesan: <i>${esc(don.note)}</i></p>`:''}
-    <div style="text-align:center;margin:10px 0"><img src="./assets/logo.png" data-file="${esc(don.proofPath)}" alt="Bukti" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></div>
-    ${field('Catatan Admin','reviewNote','text',don.note||'','maxlength="300"')}
-    <div class="row" style="gap:8px;margin-top:12px">
-      <button class="button green" data-action="confirm-donation" data-id="${esc(don.id)}">Konfirmasi Sah</button>
-      <button class="button danger" data-action="reject-donation" data-id="${esc(don.id)}">Tolak</button>
-    </div>
+    <p>Donatur: <b>${esc(d.donorName||'Hamba Allah')}</b><br>Nominal: <b style="color:#087b4b">${money(d.amount)}</b>${d.note?`<br>Catatan: ${esc(d.note)}`:''}</p>
+    ${d.proofPath?`<p><img src="./assets/logo.png" data-file="${esc(d.proofPath)}" alt="Bukti Amal" style="max-width:100%;max-height:360px;border-radius:8px;border:1px solid #cbd5e1"></p>`:''}
+    <form data-form="verify-charity" data-id="${esc(d.id)}">
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="submit" name="decision" value="confirm" class="button green">Konfirmasi Masuk Celengan Amal</button>
+        <button type="submit" name="decision" value="reject" class="button danger">Tolak</button>
+      </div>
+    </form>
   `);
 }
-
-function userOptions(all=false){return `${all?'<option value="all">Semua Peserta Aktif</option>':'<option value="">— Pilih Peserta —</option>'}${state.users.filter(u=>u.status==='approved').map(u=>`<option value="${esc(u.id)}">${esc(u.fullTitleName||u.name)}</option>`).join('')}`;}
-
-function renderAdminChat(force=false){
-  if($('#chat-users') && !force){
-    renderChatUsers(false);
-    return;
-  }
-  $('#portal-content').innerHTML='<h2>Diskusi Klinis (SBAR)</h2><div class="chat-layout"><div class="chat-users" id="chat-users"></div><div id="chat-host" class="chat-room"><p class="empty">Pilih peserta untuk membuka percakapan.</p></div></div>';
-  renderChatUsers(true);
-  if(targetChat)createRoom(targetChat,state.users.find(u=>u.id===targetChat)?.name||'Peserta');
+ 
+function userOptions(includeAll=false){
+  const approved=state.users.filter(u=>u.status==='approved');
+  const opts=approved.map(u=>`<option value="${esc(u.id)}">${esc(u.fullTitleName||u.name)} (${esc(u.batch||u.email)})</option>`).join('');
+  return (includeAll?'<option value="all">Semua Peserta Aktif</option>':'')+opts;
 }
+ 
+/* ============================================================================
+10. DISKUSI SBAR REALTIME
+   ============================================================================ */
 function renderChatUsers(force=false){
-  const el=$('#chat-users');if(!el)return;
-  const activeUsers = state.users.filter(u=>u.status==='approved'&&(u.chatAccess||state.enrollments.some(e=>e.userId===u.id&&HauraFinance.isPaidFull(e))));
-  if(!shouldRender('chat-users', {targetChat, activeUsers: activeUsers.map(u=>[u.id,u.name,u.fullTitleName,u.institution])}, force)) return;
-  el.innerHTML=activeUsers.map(u=>`<button class="chat-user ${targetChat===u.id?'active':''}" data-action="open-chat" data-id="${esc(u.id)}">${esc(u.fullTitleName||u.name)}<br><small>${esc(u.institution||'')}</small></button>`).join('')||empty('Belum ada peserta aktif.');
+  const list=$('#chat-users');if(!list)return;
+  const users=state.users.filter(u=>u.status==='approved');
+  if(!shouldRender('chat-users', {targetChat, users: users.map(u=>[u.id,u.name,u.fullTitleName,u.institution,u.batch])}, force)) return;
+  list.innerHTML=users.length?users.map(u=>{
+    const displayName=u.fullTitleName||u.name||u.email;
+    return `<button class="${targetChat===u.id?'active':''}" data-action="chat-user" data-id="${esc(u.id)}">${esc(displayName)}<br><small>${esc(u.institution||u.batch||'')}</small></button>`;
+  }).join(''):empty('Belum ada peserta aktif.');
 }
-function createRoom(id,name){
-  targetChat=id;chatStop?.();state.messages=[];messageLimit=100;
-  $('#chat-host').innerHTML=`<div class="chat-header">${esc(name)}</div><div class="chat-tools"><button class="button small" data-action="older-chat">Riwayat Sebelumnya</button>${!admin?' <button class="button green small" data-action="sbar">+ Form SBAR</button>':''}</div><div class="messages" id="messages" aria-live="polite"></div><form class="chat-form" data-form="chat"><label class="sr-only" for="chat-text">Pesan</label><input id="chat-text" name="text" required maxlength="4000" placeholder="Tulis pesan…" autocomplete="off"><button class="button" type="submit">Kirim</button></form>`;
-  watchMessages();
+function renderAdminChat(force=false){
+  if(!shouldRender('chat-admin-shell', admin, force)) return;
+  $('#portal-content').innerHTML=`<h2>Diskusi & Bimbingan Klinis (SBAR)</h2><div class="chat-layout"><div class="chat-users" id="chat-users"></div><div id="chat-host"></div></div>`;
+  renderChatUsers(true);
+  if(targetChat){
+    const u=state.users.find(x=>x.id===targetChat);
+    createRoom(targetChat,u?.fullTitleName||u?.name||'Peserta');
+  }else{
+    $('#chat-host').innerHTML=empty('Pilih peserta untuk membuka ruang diskusi.');
+  }
 }
-function watchMessages(){chatStop?.();chatStop=B.watch(`conversations/${targetChat}/messages`,[B.F.orderBy('createdAt','desc'),B.F.limit(messageLimit)],rows=>{state.messages=rows.reverse();renderMessages();},fail);}
-function renderMessages(){
-  const el=$('#messages');if(!el)return;
-  if(!shouldRender('chat-msgs', {targetChat, msgs: state.messages}, false)) return;
-  el.innerHTML=state.messages.map(m=>{
-    if(m.kind==='sbar'){
-      return `<div class="message ${m.senderId===me.uid?'mine':''}"><b>LAPORAN SBAR</b>${['s','b','a','r'].map(k=>`<p><b>${k.toUpperCase()}:</b> ${esc(m.sbar?.[k])}</p>`).join('')}<time>${date(m.createdAt)||'Mengirim…'}</time></div>`;
-    }
-    if(m.kind==='soap'){
-      return `<div class="message ${m.senderId===me.uid?'mine':''}"><b>CATATAN KLINIS</b>${['s','o','a','p'].map(k=>`<p><b>${k.toUpperCase()}:</b> ${esc(m.soap?.[k])}</p>`).join('')}<time>${date(m.createdAt)||'Mengirim…'}</time></div>`;
-    }
-    return `<div class="message ${m.senderId===me.uid?'mine':''}">${esc(m.text)}<time>${date(m.createdAt)||'Mengirim…'}</time></div>`;
-  }).join('')||empty('Belum ada percakapan.');
-  el.scrollTop=el.scrollHeight;
+function createRoom(roomId,peerName){
+  chatStop?.();chatStop=null;
+  $('#chat-host').innerHTML=`<div class="chat-box"><div class="chat-head"><b>${esc(peerName)}</b><button class="button small" id="older-messages">Riwayat Sebelumnya</button></div><div class="messages" id="messages"></div><form class="sbar" id="chat-form"><input name="situation" placeholder="S — Situation (Kondisi/Kasus)" required maxlength="300"><input name="background" placeholder="B — Background (Riwayat Klinis)" required maxlength="300"><input name="assessment" placeholder="A — Assessment (Analisis/Masalah)" required maxlength="300"><input name="recommendation" placeholder="R — Recommendation (Rencana/Tindakan)" required maxlength="300"><button class="button green" type="submit">Kirim SBAR</button></form></div>`;
+  let loadingOlder=false;
+  const subscribeMessages=()=>{
+    chatStop?.();
+    chatStop=B.watchMessages(roomId,messageLimit,rows=>{
+      const box=$('#messages');if(!box)return;
+      const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<120;
+      const prevHeight=box.scrollHeight;
+      box.innerHTML=rows.length?rows.map(m=>`<div class="msg ${m.senderId===me.uid?'me':''}"><small><b>${esc(m.senderName)}</b> · ${date(m.createdAt)}</small><div><b>S:</b> ${esc(m.situation)}</div><div><b>B:</b> ${esc(m.background)}</div><div><b>A:</b> ${esc(m.assessment)}</div><div><b>R:</b> ${esc(m.recommendation)}</div></div>`).join(''):empty('Belum ada pesan SBAR.');
+      if(loadingOlder){box.scrollTop=box.scrollHeight-prevHeight;loadingOlder=false;}
+      else if(nearBottom)box.scrollTop=box.scrollHeight;
+    },fail);
+  };
+  subscribeMessages();
+  $('#older-messages').onclick=()=>{loadingOlder=true;messageLimit+=100;subscribeMessages();};
+  $('#chat-form').onsubmit=async event=>{
+    event.preventDefault();
+    try{
+      member();
+      const fd=new FormData(event.currentTarget);
+      const v=k=>String(fd.get(k)||'').trim();
+      const payload={situation:v('situation'),background:v('background'),assessment:v('assessment'),recommendation:v('recommendation')};
+      if(Object.values(payload).some(x=>!x))throw new Error('Lengkapi keempat bagian S-B-A-R.');
+      await B.sendMessage(roomId,{...payload,senderId:me.uid,senderName:profile.fullTitleName||profile.name||me.email,senderRole:admin?'admin':'member'});
+      event.currentTarget.reset();
+    }catch(e){fail(e);}
+  };
 }
-function sbarForm(){
-  modal('Laporan Klinis SBAR',`<form data-form="sbar">
-    ${area('S — Situation (Situasi Klinis)','s','','required maxlength="2000"')}
-    ${area('B — Background (Latar Belakang)','b','','required maxlength="2000"')}
-    ${area('A — Assessment (Pengkajian)','a','','required maxlength="2000"')}
-    ${area('R — Recommendation (Rekomendasi)','r','','required maxlength="2000"')}
-    ${submit('Kirim Laporan SBAR','green')}
-  </form>`);
-}
-const privacyText=`Portal Pembelajaran & Konsultasi Haura Institute. Seluruh data tersimpan terenkripsi pada server institusi. Aplikasi by. ${author}`;
-
-function blobData(blob){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(blob);});}
-
+ 
 /* ============================================================================
-   EVENT HANDLERS (AKSI TOMBOL & SUBMIT FORMULIR)
+11. AKSI KLIK & SUBMIT FORMULIR
    ============================================================================ */
-async function doAction(action,el){
-  if(action==='login')return loginForm();
-  if(action==='register')return registerForm();
-  if(action==='close-modal')return close();
-  if(action==='install-help')return installHelp();
-  if(action==='privacy')return modal('Ketentuan Layanan',`<div class="privacy">${esc(privacyText)}</div>`);
-  if(action==='verify-receipt-modal')return openReceiptCheckModal();
-  if(action==='open-charity')return openCharityModal();
-  if(action==='banner-prev'){
-    const len=(state.cms.banners||[]).length;
-    if(len){bannerIdx=(bannerIdx-1+len)%len;renderTopBannerSlider();}
-    return;
-  }
-  if(action==='banner-next'){
-    const len=(state.cms.banners||[]).length;
-    if(len){bannerIdx=(bannerIdx+1)%len;renderTopBannerSlider();}
-    return;
-  }
-  if(action==='banner-goto'){
-    bannerIdx=Number(el.dataset.idx||0);
-    renderTopBannerSlider();
-    return;
-  }
-  if(action==='offline-pass')return openOfflinePasswordModal();
-  if(action==='logout'){
-    OfflineAuth.clearActive();
-    if(isOffline() || me?.offline){
-      stopPrivate();
-      me=null;profile=null;admin=false;
-      navRender();
-      showLanding();
-      close();
-      return toast('Keluar dari sesi offline.');
-    }
-    ready();
-    await B.F.signOut(B.authInstance());
-    close();
-    toast('Berhasil keluar.');
-    return;
-  }
-  if(action==='dashboard')return dashboard();
-  if(action==='edit-biodata'){member();return openBiodataModal(me.uid);}
-  if(action==='admin-edit-biodata'){adminOnly();return openBiodataModal(el.dataset.id);}
-  if(action==='id-card'){member();return openIdCardModal(me.uid);}
-  if(action==='admin-id-card'){adminOnly();return openIdCardModal(el.dataset.id);}
-  if(action==='download-idcard-pdf'){
-    toast('Menyiapkan ID Card PDF…');
-    const {html2canvas,jsPDF}=await import('../vendor/pdf.js');
-    const node=$('#idcard-preview');
-    await Promise.all([...node.querySelectorAll('img')].map(i=>i.decode().catch(()=>{})));
-    const canvas=await html2canvas(node,{scale:2.5,backgroundColor:'#ffffff',useCORS:false});
-    const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a5'});
-    const ratio=Math.min(190/canvas.width,130/canvas.height);
-    const w=canvas.width*ratio, h=canvas.height*ratio;
-    pdf.addImage(canvas.toDataURL('image/jpeg',.96),'JPEG',(210-w)/2,(148-h)/2,w,h);
-    pdf.save(`ID_Card_${String(el.dataset.name||'Peserta').replace(/[^a-z0-9_-]/gi,'_')}.pdf`);
-    return;
-  }
-  if(action==='change-password'){ready();if(!me)throw new Error('Silakan masuk.');return modal('Ganti Password',B.accountFrame('change'));}
-  if(action==='reset-member'){adminOnly();return modal('Reset Password Peserta',`<p>Buat password sementara untuk peserta ini?</p><button class="button danger" data-action="confirm-reset" data-id="${esc(el.dataset.id)}">Buat Password Sementara</button>`);}
-  if(action==='confirm-reset'){adminOnly();const result=await B.resetMember(el.dataset.id);return modal('Password Sementara',`<code style="word-break:break-all">${esc(result.temporary)}</code>`);}
-  if(action==='refresh-auth'){ready();await B.F.reload(me);await B.F.getIdTokenResult(me,true);await handleSession(B.authInstance().currentUser);return;}
-  if(action==='tab'){
-    if(isOffline() && el.dataset.id !== 'modules'){
-      throw new Error('Mode offline aktif. Hanya menu Buku Digital yang dapat dibuka tanpa internet.');
-    }
-    if(isOffline()) memberBooksAccess(); else member();
-    stopEvalCountdown();
-    activeEvalSession=null;
-    chatStop?.();chatStop=null;
-    tab=el.dataset.id;
-    tabsRender(true);
-    renderTab(true);
-    return;
-  }
-  if(action==='chat-subtab'){member();chatSubTab=el.dataset.id;renderMemberChatAndAlkes(true);hydrate();return;}
-  if(action==='alkes-qty'){member();const id=el.dataset.id,delta=Number(el.dataset.delta||0);alkesCart[id]=Math.max(0,(Number(alkesCart[id]||0)+delta));if(tab==='alkes')renderMemberAlkes(true);else renderMemberChatAndAlkes(true);hydrate();return;}
-  if(action==='baju-qty'){member();const id=el.dataset.id,delta=Number(el.dataset.delta||0);bajuCart[id]=Math.max(0,(Number(bajuCart[id]||0)+delta));renderMemberBaju(true);hydrate();return;}
-
-  if(action==='start-eval-exam'){
-    member();
-    const evalId=el.dataset.evalId;
-    const ev=(state.evaluations||[]).find(x=>x.id===evalId);
-    if(!ev)throw new Error('Evaluasi tidak ditemukan.');
-    const startRes=await B.startEvaluation({evaluationId:evalId});
-    if(startRes?.alreadySubmitted && startRes.submission){
-      return openSubmissionRecapModal(startRes.submission);
-    }
-    activeEvalSession={
-      evaluation:ev,
-      startedAtMs:Number(startRes?.startedAtMs||getTrustedTimeMs()),
-      expiresAtMs:Number(startRes?.expiresAtMs||(getTrustedTimeMs()+Number(ev.durationMinutes||30)*60000)),
-      answers:{}
-    };
-    renderActiveExamRunner($('#portal-content'));
-    return;
-  }
-  if(action==='cancel-eval-runner'){
-    stopEvalCountdown();
-    activeEvalSession=null;
-    renderMemberEvaluations(true);
-    return;
-  }
-  if(action==='view-eval-recap'){
-    member();
-    let sub=null;
-    if(el.dataset.subId){
-      sub=(state.evaluationSubmissions||[]).find(s=>s.id===el.dataset.subId);
-    }else if(el.dataset.evalId){
-      sub=(state.evaluationSubmissions||[]).find(s=>s.userId===me.uid&&s.evaluationId===el.dataset.evalId&&s.status==='submitted');
-    }
-    if(!sub)throw new Error('Rekap jawaban tidak ditemukan.');
-    return openSubmissionRecapModal(sub);
-  }
-
-  if(action==='eval-add-q'){
-    adminOnly();
-    const meta=readBuilderFormIntoState();
-    builderQuestions.push(defaultQuestionItem(builderQuestions.length+1));
-    renderEvaluationsAdmin(meta);
-    return;
-  }
-  if(action==='eval-remove-q'){
-    adminOnly();
-    const meta=readBuilderFormIntoState();
-    const idx=Number(el.dataset.idx);
-    if(builderQuestions.length>1 && idx>=0 && idx<builderQuestions.length){
-      builderQuestions.splice(idx,1);
-    }
-    renderEvaluationsAdmin(meta);
-    return;
-  }
-  if(action==='eval-reset-form'){
-    adminOnly();
-    builderQuestions=[defaultQuestionItem(1)];
-    renderEvaluationsAdmin(null);
-    return;
-  }
-  if(action==='eval-edit-item'){
-    adminOnly();
-    const ev=(state.evaluations||[]).find(x=>x.id===el.dataset.id);
-    if(!ev)throw new Error('Evaluasi tidak ditemukan.');
-    builderQuestions=Array.isArray(ev.questions)&&ev.questions.length
-      ? ev.questions.map((q,i)=>({
-          id:q.id||('q_'+i),
-          text:q.text||'',
-          options:Array.isArray(q.options)&&q.options.length>=2?q.options.slice():['','','',''],
-          answerIndex:Number(q.answerIndex||0),
-          explanation:q.explanation||''
-        }))
-      : [defaultQuestionItem(1)];
-    renderEvaluationsAdmin({
-      editId:ev.id,
-      title:ev.title||'',
-      programId:ev.programId||'',
-      targetBatch:ev.targetBatch||'ALL',
-      durationMinutes:Number(ev.durationMinutes||30),
-      description:ev.description||'',
-      active:ev.active===true
-    });
-    return;
-  }
-  if(action==='eval-toggle-active'){
-    adminOnly();
-    const ev=(state.evaluations||[]).find(x=>x.id===el.dataset.id);
-    if(!ev)throw new Error('Evaluasi tidak ditemukan.');
-    await B.patch('evaluations',ev.id,{active:!ev.active,updatedAt:B.stamp()});
-    ev.active=!ev.active;
-    renderEvaluationsAdmin();
-    return toast(ev.active?'Evaluasi diaktifkan untuk peserta.':'Evaluasi dinonaktifkan.');
-  }
-  if(action==='eval-delete-item'){
-    adminOnly();
-    await B.remove('evaluations',el.dataset.id);
-    state.evaluations=(state.evaluations||[]).filter(x=>x.id!==el.dataset.id);
-    renderEvaluationsAdmin();
-    return toast('Evaluasi dihapus.');
-  }
-  if(action==='eval-reset-sub'){
-    adminOnly();
-    await B.resetEvaluationSubmission({evaluationId:el.dataset.evalId,userId:el.dataset.userId});
-    state.evaluationSubmissions=(state.evaluationSubmissions||[]).filter(s=>!(s.evaluationId===el.dataset.evalId&&s.userId===el.dataset.userId));
-    renderEvaluationsAdmin();
-    return toast('Status pengerjaan peserta direset.');
-  }
-
-  if(action==='open-receipt'){
-    const enr=state.enrollments.find(e=>e.id===el.dataset.enr);
-    const pay=(enr?.payments||[]).find(p=>p.id===el.dataset.pay);
-    if(!enr||!pay)throw new Error('Data kuitansi tidak ditemukan.');
-    const u=admin ? state.users.find(x=>x.id===enr.userId) : profile;
-    const bill=HauraFinance.billingBreakdown(enr);
-    openReceiptWindow({
-      receiptNumber: pay.receiptNumber,
-      participantName: u?.fullTitleName||u?.name||'Peserta',
-      institution: u?.institution||'-',
-      programTitle: enr.programTitle||'Program Haura Institute',
-      label: pay.label||'Pembayaran',
-      method: pay.method||'transfer',
-      amount: pay.amount,
-      billedTotal: bill.billedTotal,
-      paidAmount: bill.paidAmount,
-      remainingBalance: bill.remainingBalance,
-      confirmedAt: pay.confirmedAt||pay.submittedAt,
-      receiverName: state.cms?.certConfig?.signerName || author
-    });
-    return;
-  }
-
-  if(action==='read-ebook'){
-    memberBooksAccess();
-    const b=state.ebooks.find(x=>x.id===el.dataset.id);
-    if(!b||!b.htmlPath)throw new Error('Buku digital tidak ditemukan.');
-    let html = await getOfflineEbookHtml(b.id);
-    if(!html){
-      if(isOffline()) throw new Error('Buku ini belum tersimpan offline. Hubungkan ke internet sebentar untuk mengunduhnya.');
-      toast('Memuat & menyimpan buku digital untuk offline…');
-      html = await B.readHtmlFile(b.htmlPath);
-      if(html){
-        await saveOfflineEbookHtml(b, html);
-        if(tab === 'modules') renderMemberModules(true);
-      }
-    }
-    openEbookReader({...b,_htmlContent:html});
-    return;
-  }
-  if(action==='download-ebook-offline'){
-    member();
-    const b=state.ebooks.find(x=>x.id===el.dataset.id);
-    if(!b||!b.htmlPath)throw new Error('Buku digital tidak ditemukan.');
-    setBuffering(true, `Mengunduh "${b.title}" ke penyimpanan offline…`);
-    try{
-      const html=await B.readHtmlFile(b.htmlPath);
-      if(!html)throw new Error('Konten buku kosong.');
-      await saveOfflineEbookHtml(b, html);
-      await idbPut('meta', {userId: String(me.uid), ebooks: state.ebooks, updatedAt: Date.now()});
-      renderMemberModules(true);
-      return toast(`"${b.title}" berhasil diunduh dan siap dibaca offline.`);
-    }finally{
-      setBuffering(false);
-    }
-  }
-  if(action==='download-all-ebooks-offline'){
-    member();
-    const htmlBooks=state.ebooks.filter(b=>b.kind==='html'&&b.htmlPath);
-    if(!htmlBooks.length)throw new Error('Tidak ada buku HTML untuk diunduh.');
-    setBuffering(true, `Menyiapkan unduhan 0 / ${htmlBooks.length} buku…`);
-    try{
-      let ok=0;
-      for(let i=0;i<htmlBooks.length;i++){
-        const b=htmlBooks[i];
-        setBuffering(true, `Mengunduh buku ${i+1} / ${htmlBooks.length}: ${b.title}…`);
-        const html=await B.readHtmlFile(b.htmlPath);
-        if(html){
-          await saveOfflineEbookHtml(b, html);
-          ok++;
-        }
-      }
-      await idbPut('meta', {userId: String(me.uid), ebooks: state.ebooks, updatedAt: Date.now()});
-      renderMemberModules(true);
-      return toast(`${ok} dari ${htmlBooks.length} buku berhasil diunduh untuk mode offline.`);
-    }finally{
-      setBuffering(false);
-    }
-  }
-  if(action==='order-physical-book'){member();return openOrderPhysicalBookModal(el.dataset.id);}
-  if(action==='order-physical-from-reader'){
-    member();
-    closeEbookReader();
-    if(activeReaderBookId)return openOrderPhysicalBookModal(activeReaderBookId);
-    return;
-  }
-  if(action==='close-ebook')return closeEbookReader();
-  if(action==='toggle-fullscreen-ebook'){
-    const overlay=$('#ebook-reader');
-    if(!document.fullscreenElement)overlay?.requestFullscreen?.().catch(()=>{});
-    else document.exitFullscreen?.().catch(()=>{});
-    return;
-  }
-
-  if(action==='edit-ukom-progress'){member();return openUkomProgressModal(el.dataset.id);}
-  if(action==='review-ukom'){adminOnly();return openReviewUkomModal(el.dataset.id);}
-
-  if(action==='edit-pmk-docs'){member();return openPmkDocsModal(el.dataset.id);}
-  if(action==='review-pmk'){adminOnly();return openReviewPmkModal(el.dataset.id);}
-
-  if(action==='enroll'){if(!me)return loginForm();member();return openPaidEnrollModal(el.dataset.id);}
-  if(action==='pay-installment'){member();return openInstallmentModal(el.dataset.id);}
-  if(action==='cash-payment-modal'){adminOnly();return openCashPaymentModal(el.dataset.id);}
-  if(action==='direct-cash-enroll-modal'){adminOnly();return openDirectCashEnrollModal();}
-  if(action==='review-payment'){adminOnly();return openReviewPaymentModal(el.dataset.enr,el.dataset.pay);}
-  if(action==='review-access-pay'){adminOnly();return openReviewAccessPayModal(el.dataset.id);}
-  if(action==='review-chat-pay'){adminOnly();return openReviewChatPayModal(el.dataset.id);}
-  if(action==='review-alkes-order'){adminOnly();return openReviewAlkesOrderModal(el.dataset.id);}
-  if(action==='review-donation'){adminOnly();return openReviewDonationModal(el.dataset.id);}
-  if(action==='grade-enrollment'){adminOnly();return openGradeModal(el.dataset.id);}
-  if(action==='admin-grant-access'){adminOnly();return openGrantAccessModal(el.dataset.id);}
-
-  if(action==='confirm-payment'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'';
-    const markFull=Boolean($('#reviewMarkAsPaidFull')?.checked);
-    const enr=state.enrollments.find(e=>e.id===el.dataset.enr);
-    const pay=(enr?.payments||[]).find(p=>p.id===el.dataset.pay);
-    const prevPaid=enr ? Number(HauraFinance.billingBreakdown(enr).paidAmount||0) : 0;
-    const payAmount=Number(pay?.amount||0);
-    const res=await B.confirmPayment({enrollmentId:el.dataset.enr,paymentId:el.dataset.pay,note});
-    if(markFull && el.dataset.enr){
-      await B.patch('enrollments', el.dataset.enr, {
-        paymentStatus: 'paid_full',
-        forcePaidFull: true,
-        billedTotal: prevPaid + payAmount,
-        updatedAt: B.stamp()
-      });
-    }
-    close();
-    return toast(res?.receiptNumber?`Pembayaran sah! No. Kuitansi: ${res.receiptNumber}`:'Pembayaran dikonfirmasi.');
-  }
-  if(action==='reject-payment'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'Bukti belum sesuai.';
-    await B.rejectPayment({enrollmentId:el.dataset.enr,paymentId:el.dataset.pay,note});
-    close();
-    return toast('Bukti pembayaran ditolak.');
-  }
-  if(action==='confirm-access-pay'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'';
-    const res=await B.confirmAccessPayment({paymentId:el.dataset.id,note});
-    close();
-    return toast(res?.receiptNumber?`Paket akses aktif! No. Kuitansi: ${res.receiptNumber}`:'Paket akses diaktifkan.');
-  }
-  if(action==='reject-access-pay'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'Bukti belum sesuai.';
-    await B.rejectAccessPayment({paymentId:el.dataset.id,note});
-    close();
-    return toast('Pembayaran paket akses ditolak.');
-  }
-  if(action==='confirm-chat-pay'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'';
-    await B.confirmChatPayment({paymentId:el.dataset.id,note});
-    close();
-    return toast('Langganan diskusi diaktifkan.');
-  }
-  if(action==='reject-chat-pay'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'Bukti belum sesuai.';
-    await B.rejectChatPayment({paymentId:el.dataset.id,note});
-    close();
-    return toast('Pembayaran diskusi ditolak.');
-  }
-  if(action==='confirm-alkes-order'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'';
-    await B.confirmAlkesOrder({orderId:el.dataset.id,note});
-    close();
-    return toast('Pesanan dikonfirmasi.');
-  }
-  if(action==='reject-alkes-order'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'Bukti belum sesuai.';
-    await B.rejectAlkesOrder({orderId:el.dataset.id,note});
-    close();
-    return toast('Pesanan ditolak.');
-  }
-  if(action==='confirm-donation'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'';
-    await B.confirmDonation({donationId:el.dataset.id,note});
-    close();
-    return toast('Donasi amal dikonfirmasi.');
-  }
-  if(action==='reject-donation'){
-    adminOnly();
-    const note=$('#reviewNote')?.value.trim()||'Bukti belum sesuai.';
-    await B.rejectDonation({donationId:el.dataset.id,note});
-    close();
-    return toast('Donasi amal ditolak.');
-  }
-
-  if(action==='remove-qris'){
-    adminOnly();
-    if(state.cms.qrisPath)await B.removeFile(state.cms.qrisPath).catch(()=>{});
-    await B.saveCMS({...state.cms,qrisPath:''});
-    renderFinanceAdmin(true);
-    return toast('QRIS dihapus.');
-  }
-  if(action==='reset-logo'){
-    adminOnly();
-    if(state.cms.logoPath)await B.removeFile(state.cms.logoPath).catch(()=>{});
-    await B.saveCMS({...state.cms,logoPath:''});
-    applyBrandLogos();
-    renderCMS();
-    return toast('Logo dikembalikan ke bawaan.');
-  }
-  if(action==='remove-video'){
-    adminOnly();
-    if(state.cms.videoPath)await B.removeFile(state.cms.videoPath).catch(()=>{});
-    await B.saveCMS({...state.cms,videoPath:''});
-    publicRender();
-    renderCMS();
-    return toast('Video beranda dihapus.');
-  }
-  if(action==='remove-banner'){
-    adminOnly();
-    const b=(state.cms.banners||[]).find(x=>x.id===el.dataset.id);
-    if(b?.imagePath)await B.removeFile(b.imagePath).catch(()=>{});
-    const nextBanners=(state.cms.banners||[]).filter(x=>x.id!==el.dataset.id);
-    await B.saveCMS({...state.cms,banners:nextBanners});
-    renderTopBannerSlider();
-    renderCMS();
-    return toast('Foto banner dihapus.');
-  }
-  if(action==='edit-alkes'){
-    adminOnly();
-    const a=state.alkes.find(x=>x.id===el.dataset.id);
-    if(!a)throw new Error('Item alkes tidak ditemukan.');
-    return modal('Edit Item Alkes / BMHP',`
-      <form data-form="edit-alkes" data-id="${esc(a.id)}">
-        ${field('Nama Alkes / Infus Set / BMHP','name','text',a.name||'','required maxlength="180"')}
-        ${field('Satuan (Set / Box / Pcs / Paket)','unit','text',a.unit||'Set','required maxlength="60"')}
-        ${field('Harga Satuan (Rp)','price','number',String(a.price||0),'required min="500" step="500"')}
-        ${area('Spesifikasi & Kelengkapan Isi','description',a.description||'','maxlength="1000"')}
-        ${field('Ganti Foto Produk Alkes (opsional)','alkesImg','file','','accept="image/jpeg,image/png,image/webp"')}
-        ${submit('Simpan Perubahan','green')}
-      </form>
-    `);
-  }
-  if(action==='val-select-all-batch'){adminOnly();document.querySelectorAll('.user-batch-pick').forEach(cb=>cb.checked=true);return;}
-  if(action==='val-unselect-all-batch'){adminOnly();document.querySelectorAll('.user-batch-pick').forEach(cb=>cb.checked=false);return;}
-  if(action==='archive-alkes'){adminOnly();await B.patch('alkes',el.dataset.id,{archived:true});return toast('Item diarsipkan.');}
-  if(action==='delete-expense'){adminOnly();await B.remove('expenses',el.dataset.id);return toast('Pengeluaran dihapus.');}
-
-  if(action==='approve-user'||action==='reject-user'){adminOnly();await B.setMemberStatus(el.dataset.id,action==='approve-user'?'approved':'rejected');return toast('Status peserta diperbarui.');}
-  if(action==='delete-module'){
-    adminOnly();
-    const b=state.ebooks.find(x=>x.id===el.dataset.id);
-    await B.remove('ebooks',el.dataset.id);
-    const stillUsed=b?.htmlPath && state.ebooks.some(x=>x.id!==b.id && x.htmlPath===b.htmlPath);
-    if(b?.htmlPath && !stillUsed)await B.removeFile(b.htmlPath).catch(()=>{});
-    renderModuleAdmin();
-    return toast('Entri buku dihapus.');
-  }
-  if(action==='open-distribute-ebook'){return openDistributeEbookModal(el.dataset.id);}
-  if(action==='open-distribute-selected-ebook'){
-    const selId=$('#quick-dist-book')?.value;
-    if(!selId)throw new Error('Pilih buku terlebih dahulu.');
-    return openDistributeEbookModal(selId);
-  }
-  if(action==='dist-select-all-users'){document.querySelectorAll('.dist-user-pick').forEach(cb=>cb.checked=true);return;}
-  if(action==='dist-unselect-all-users'){document.querySelectorAll('.dist-user-pick').forEach(cb=>cb.checked=false);return;}
-  if(action==='fetch-next-serial'){
-    adminOnly();
-    const progId=$('#cert-program-select')?.value||'';
-    const ac=(state.cms?.certConfig?.actionCodes && progId)?state.cms.certConfig.actionCodes[progId]:null;
-    const prefix=getActionCertPrefix(progId);
-    if(B?.nextCertSerial){
-      const res=await B.nextCertSerial({programId:progId,code:ac?.code||'',prefix,previewOnly:true});
-      const srvSerial=typeof res==='string'?res:(res?.serial||nextAutoSerial(0,progId));
-      if($('#serial'))$('#serial').value=srvSerial;
-    }else if($('#serial')){
-      $('#serial').value=nextAutoSerial(0,progId);
-    }
-    updateCertificate();
-    return toast('Nomor sertifikat disinkronkan dengan server.');
-  }
-  if(action==='edit-program'){adminOnly();const p=state.programs.find(x=>x.id===el.dataset.id);return modal('Edit Program',`<form data-form="edit-program" data-id="${esc(p.id)}">${field('Nama Program','title','text',p.title,'required maxlength="180"')}${area('Deskripsi','description',p.description,'required maxlength="3000"')}${field('Total Biaya (Rp)','totalFee','number',String(HauraFinance.programFee(p)),'required min="1000" step="1000"')}${field('Minimal Bayar / DP (Rp)','minDownPayment','number',String(HauraFinance.programMinDp(p)),'required min="0" step="1000"')}${submit('Simpan')}</form>`);}
-  if(action==='archive-program'){adminOnly();await B.patch('programs',el.dataset.id,{archived:true});return toast('Program diarsipkan.');}
-  if(action==='archive-news'){adminOnly();await B.patch('news',el.dataset.id,{archived:true});return toast('Berita diarsipkan.');}
-  if(action==='open-chat'){adminOnly();createRoom(el.dataset.id,state.users.find(u=>u.id===el.dataset.id)?.name||'Peserta');renderChatUsers(true);return;}
-  if(action==='older-chat'){member();messageLimit+=100;watchMessages();return;}
-  if(action==='sbar'){member();return sbarForm();}
-
-  if(action==='cert-select-all'){document.querySelectorAll('.cert-pick').forEach(cb=>cb.checked=true);updateCertificate();return;}
-  if(action==='cert-unselect-all'){document.querySelectorAll('.cert-pick').forEach(cb=>cb.checked=false);updateCertificate();return;}
-  if(action==='direct-download-selected-certs'){
-    adminOnly();
-    const pickedIds=[...document.querySelectorAll('.cert-pick:checked')].map(cb=>cb.value);
-    if(!pickedIds.length)throw new Error('Centang minimal satu peserta terlebih dahulu.');
-    const c=certificateData();
-    setBuffering(true, `Menyiapkan ${pickedIds.length} halaman sertifikat PDF…`);
-    try{
-      const {jsPDF}=await import('../vendor/pdf.js');
-      const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
-      for(let i=0;i<pickedIds.length;i++){
-        const enr=state.enrollments.find(e=>e.id===pickedIds[i]);
-        if(!enr)continue;
-        const existingCert=state.certificates.find(x=>x.enrollmentId===enr.id);
-        const serial=existingCert?.serial || nextAutoSerial(i, enr.programId||c.programSelectId||'');
-        setBuffering(true, `Merender sertifikat ${i+1} / ${pickedIds.length} (${serial})…`);
-        updateCertificate(enr, serial);
-        const canvas=await captureCertificate();
-        if(i>0)pdf.addPage('a4','landscape');
-        pdf.addImage(canvas.toDataURL('image/jpeg',.94),'JPEG',0,0,297,210);
-      }
-      pdf.save(`Sertifikat_Haura_${new Date().toISOString().slice(0,10)}.pdf`);
-      updateCertificate();
-      return toast(`${pickedIds.length} sertifikat berhasil diunduh dalam 1 file PDF.`);
-    }finally{
-      setBuffering(false);
-    }
-  }
-  if(action==='verify-cert-modal'){
-    return modal('Verifikasi Keaslian Sertifikat Haura Institute',`
-      <form data-form="verify-cert-form">
-        ${field('Masukkan Nomor Seri Sertifikat','serial','text','','required placeholder="Contoh: HI/WC/2026/0001"')}
-        ${submit('Periksa Keaslian Sertifikat','green')}
-      </form>
-    `);
-  }
-  if(action==='issued-select-all'){document.querySelectorAll('.issued-pick').forEach(cb=>cb.checked=true);return;}
-  if(action==='verify-cert-preview'){
-    const serial=el.dataset.serial;
-    const idx=state.cms?.certIndex||{};
-    const rec=idx[serial]||state.certificates.find(c=>c.serial===serial);
-    if(!rec)throw new Error('Data sertifikat tidak ditemukan.');
-    modal('Pratinjau QR Verifikasi Sertifikat',`
-      <div style="text-align:center">
-        <p style="font-size:13px"><b>No. Sertifikat:</b> ${esc(rec.serial)}<br><b>Pemilik:</b> ${esc(rec.name||'')}</p>
-        <img src="${makeQrDataUrl(certVerifyURL(rec.serial))}" alt="QR Code" style="width:180px;height:180px;border:1px solid #cbd5e1;padding:6px;background:#fff;border-radius:10px">
-        <p class="muted" style="font-size:12px;word-break:break-all;margin-top:8px">${esc(certVerifyURL(rec.serial))}</p>
-      </div>
-    `);
-    return;
-  }
-
-  if(action==='preview-pdf'){
-    toast('Menyiapkan PDF…');
-    updateCertificate();
-    await pdfDownload((await captureCertificate()).toDataURL('image/jpeg',.92),'Preview_Sertifikat');
-    return;
-  }
-  if(action==='download-cert'){
-    member();
-    const cert=state.certificates.find(x=>x.id===el.dataset.id);
-    if(!cert||cert.locked)throw new Error('Sertifikat terkunci.');
-    toast('Menyiapkan PDF sertifikat…');
-    let imgSrc='';
-    if(cert.imagePath && !isOffline()){
-      try{ imgSrc=await B.fileURL(cert.imagePath); }catch{}
-    }
-    if(!imgSrc){
-      const node=$('#certificate-preview');
-      const qrImg=makeQrDataUrl(certVerifyURL(cert.serial));
-      const sigPath=state.cms?.certConfig?.signaturePath;
-      let sigUrl='';
-      if(sigPath && !isOffline()){ try{ sigUrl=await B.fileURL(sigPath); }catch{} }
-      const issuedFmt=cert.createdAt?new Date(cert.createdAt?.toDate?cert.createdAt.toDate():cert.createdAt).toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'}):'';
-      node.innerHTML=`
-        <div>
-          <div class="cert-logos"><img src="${esc(certImages.main)}" alt="Logo"></div>
-          <h2>HAURA INSTITUTE</h2>
-          <span class="cert-sub">Center of Medical Excellence</span>
-        </div>
-        <div>
-          <p>Diberikan kepada:</p>
-          <h3>${esc(profile?.fullTitleName||profile?.name||'Peserta')}</h3>
-          <p>${esc(profile?.institution||'')}</p>
-          <p>${esc(state.cms?.certConfig?.bodyTemplate||'Atas partisipasinya dalam program pelatihan:')}</p>
-          <div class="cert-course">${esc(cert.title||'Program')}</div>
-          ${cert.predicate?`<div class="cert-predicate">Predikat: ${esc(cert.predicate)}</div>`:''}
-        </div>
-        <div style="width:100%">
-          <p>${esc(state.cms?.certConfig?.city||'Lombok Tengah')}, ${esc(issuedFmt)}</p>
-          <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px">
-            <div style="text-align:center;min-width:96px">
-              <img src="${qrImg}" alt="QR Verifikasi" style="width:76px;height:76px;border:1px solid #cbd5e1;padding:3px;background:#fff;border-radius:6px">
-              <div style="font-size:8.5px;color:#475569;margin-top:2px">Scan Verifikasi</div>
-            </div>
-            <div class="cert-signatures" style="flex:1"><div>${sigUrl?`<img src="${esc(sigUrl)}" alt="TTD">`:'<div class="signature-space"></div>'}<b>${esc(state.cms?.certConfig?.signerName||author)}</b><span>${esc(state.cms?.certConfig?.signerTitle||'Direktur Haura Institute')}</span></div></div>
-          </div>
-          <p class="cert-meta">No. ${esc(cert.serial)} · Haura Institute</p>
-        </div>
-      `;
-      const canvas=await captureCertificate();
-      await pdfDownload(canvas.toDataURL('image/jpeg',.92),`Sertifikat_${cert.serial}`);
-      return;
-    }
-    const image=new Image();
-    image.src=imgSrc;
-    await image.decode();
-    await pdfDownload(image,`Sertifikat_${cert.title}`);
-    return;
-  }
-  if(action==='admin-print-one-cert'){
-    adminOnly();
-    const cert=state.certificates.find(x=>x.id===el.dataset.id);
-    if(!cert)throw new Error('Sertifikat tidak ditemukan.');
-    const u=state.users.find(x=>x.id===cert.userId);
-    const enr=state.enrollments.find(e=>e.id===cert.enrollmentId);
-    const prog=state.programs.find(p=>p.id===cert.programId);
-    const c=certificateData();
-    toast('Menyiapkan PDF sertifikat…');
-    updateCertificate(enr||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,predicate:cert.predicate,score:cert.score}, cert.serial);
-    const canvas=await captureCertificate();
-    await pdfDownload(canvas.toDataURL('image/jpeg',.92),`Sertifikat_${cert.serial}_${(u?.name||'Peserta')}`);
-    updateCertificate();
-    return;
-  }
-  if(action==='print-issued-selected'){
-    adminOnly();
-    const ids=[...document.querySelectorAll('.issued-pick:checked')].map(cb=>cb.value);
-    if(!ids.length)throw new Error('Centang minimal satu sertifikat yang sudah terbit.');
-    toast(`Menyiapkan ${ids.length} halaman sertifikat dalam 1 file PDF…`);
-    const {jsPDF}=await import('../vendor/pdf.js');
-    const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
-    for(let i=0;i<ids.length;i++){
-      const cert=state.certificates.find(x=>x.id===ids[i]);
-      if(!cert)continue;
-      const enr=state.enrollments.find(e=>e.id===cert.enrollmentId)||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,predicate:cert.predicate,score:cert.score};
-      updateCertificate(enr, cert.serial);
-      const canvas=await captureCertificate();
-      if(i>0)pdf.addPage('a4','landscape');
-      pdf.addImage(canvas.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
-    }
-    pdf.save(`Sertifikat_Terpilih_${new Date().toISOString().slice(0,10)}.pdf`);
-    updateCertificate();
-    return;
-  }
-}
-
-async function submitForm(form,data){
-  const kind=form.dataset.form;
-
-  if(kind==='offline-login'){
-    const acc = await OfflineAuth.verifyLogin(data.get('email'), data.get('offlinePassword')||'');
-    await enterOfflineSession(acc);
-    close();
-    return toast('Masuk ke mode offline berhasil.');
-  }
-  if(kind==='set-offline-password'){
-    member();
-    const p1 = String(data.get('newOfflinePass')||'');
-    const p2 = String(data.get('confirmOfflinePass')||'');
-    if(p1.length < 4) throw new Error('Password offline minimal 4 karakter.');
-    if(p1 !== p2) throw new Error('Konfirmasi password offline tidak cocok.');
-    await OfflineAuth.setOfflinePassword(me.uid, p1);
-    close();
-    return toast('Password login offline berhasil disimpan.');
-  }
-
-  if(kind==='save-biodata'){
-    member();
-    const targetUid=form.dataset.uid||me.uid;
-    if(!admin && targetUid!==me.uid)throw new Error('Tidak memiliki izin.');
-    const existing=admin ? (state.users.find(u=>u.id===targetUid)||{}) : (profile||{});
-    let photoPath=existing.photoPath||'';
-    const photoFile=data.get('photo');
-    if(photoFile && photoFile.size>0){
-      const up=await B.uploadFile(`avatars/${targetUid}/${uid()}`,photoFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(photoPath)await B.removeFile(photoPath).catch(()=>{});
-      photoPath=up.path;
-    }
-    const payload={
-      name:String(data.get('name')||'').trim(),
-      fullTitleName:String(data.get('fullTitleName')||'').trim(),
-      nik:String(data.get('nik')||'').trim(),
-      strNumber:String(data.get('strNumber')||'').trim(),
-      niraNumber:String(data.get('niraNumber')||'').trim(),
-      birthPlace:String(data.get('birthPlace')||'').trim(),
-      birthDate:String(data.get('birthDate')||'').trim(),
-      gender:String(data.get('gender')||'').trim(),
-      phone:String(data.get('phone')||'').trim(),
-      institution:String(data.get('institution')||'').trim(),
-      education:String(data.get('education')||'').trim(),
-      address:String(data.get('address')||'').trim(),
-      photoPath,
-      updatedAt:B.stamp()
-    };
-    if(admin && data.get('batch')!==null){
-      payload.batch=String(data.get('batch')||'').trim();
-    }
-    await B.patch('users',targetUid,payload);
-    if(targetUid===me.uid && profile){
-      profile={...profile,...payload};
-      OfflineAuth.saveSession({uid:me.uid, email:me.email, profile, admin, gate: state.cms.subscriptionGate});
-    }
-    close();
-    dashboard();
-    return toast('Biodata lengkap berhasil disimpan.');
-  }
-
-  if(kind==='assign-batch'){
-    adminOnly();
-    const batchName=String(data.get('batchName')||'').trim();
-    const picked=[...document.querySelectorAll('.user-batch-pick:checked')].map(cb=>cb.value);
-    if(!picked.length)throw new Error('Centang minimal satu peserta.');
-
-    const CHUNK_SIZE = 15;
-    setBuffering(true, `Menyimpan angkatan "${batchName}" untuk 0 / ${picked.length} peserta…`);
-    try{
-      for(let i=0; i<picked.length; i+=CHUNK_SIZE){
-        const chunk = picked.slice(i, i+CHUNK_SIZE);
-        const batchOp = B.F.writeBatch();
-        for(const uidTarget of chunk){
-          batchOp.update(B.F.doc(B.dbInstance(), 'users', uidTarget), {
-            batch: batchName,
-            updatedAt: B.stamp()
-          });
-        }
-        await batchOp.commit();
-        const done = Math.min(picked.length, i + chunk.length);
-        setBuffering(true, `Menyimpan angkatan "${batchName}" untuk ${done} / ${picked.length} peserta…`);
-      }
-      renderValidation(true);
-      return toast(`Berhasil! Angkatan "${batchName}" diterapkan ke seluruh ${picked.length} peserta terpilih.`);
-    }finally{
-      setBuffering(false);
-    }
-  }
-
-  if(kind==='admin-set-access'){
-    adminOnly();
-    const uidTarget=form.dataset.uid;
-    const days=Number(data.get('durationDays')||0);
-    if(days<=0){
-      await B.patch('users',uidTarget,{accessStatus:'inactive',accessExpiresAtMs:0,updatedAt:B.stamp()});
-    }else{
-      const baseMs=Math.max(getTrustedTimeMs(), Number(state.users.find(u=>u.id===uidTarget)?.accessExpiresAtMs||0));
-      const expMs=baseMs + days*86400000;
-      await B.patch('users',uidTarget,{accessStatus:'active',accessExpiresAtMs:expMs,updatedAt:B.stamp()});
-    }
-    close();
-    return toast('Masa aktif paket akses peserta diperbarui.');
-  }
-
-  if(kind==='subscription-gate-config'){
-    adminOnly();
-    const gate={
-      enabled:Boolean(data.get('enabled')),
-      packageName:String(data.get('packageName')||'Akses Portal & Modul').trim(),
-      price:Number(data.get('price')||0),
-      durationDays:Number(data.get('durationDays')||365)
-    };
-    await B.saveCMS({...state.cms,subscriptionGate:gate});
-    return toast('Pengaturan paket akses portal disimpan.');
-  }
-
-  if(kind==='subscribe-access'){
-    ready();
-    if(!me||!profile)throw new Error('Silakan masuk terlebih dahulu.');
-    const gate=state.cms.subscriptionGate||{enabled:true,price:50000,durationDays:365,packageName:'Akses Portal & Modul'};
-    const up=await B.uploadFile(`accessPayments/${me.uid}/${uid()}`,data.get('proof'),{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    await B.add('accessPayments',{
-      userId:me.uid,
-      packageName:gate.packageName,
-      durationDays:Number(gate.durationDays||365),
-      amount:Number(gate.price||50000),
-      proofPath:up.path,
-      status:'pending',
-      createdAt:B.stamp()
-    });
-    dashboard();
-    return toast('Bukti paket akses terkirim. Menunggu verifikasi admin.');
-  }
-
-  if(kind==='verify-receipt-form'){
-    ready();
-    const serial=String(data.get('receiptNumber')||'').trim();
-    if(!serial)throw new Error('Masukkan nomor seri kuitansi.');
-    const res=await B.verifyReceipt(serial);
-    if(!res?.valid || !res.receipt)throw new Error('Nomor kuitansi tidak ditemukan atau belum sah.');
-    return showReceiptVerificationResult(res.receipt);
-  }
-  if(kind==='verify-cert-form'){
-    const serial=String(data.get('serial')||'').trim();
-    const idx=state.cms?.certIndex||{};
-    const rec=idx[serial]||Object.values(idx).find(x=>String(x.serial||'').toLowerCase()===serial.toLowerCase());
-    if(!rec)throw new Error('Nomor sertifikat tidak ditemukan dalam pangkalan data resmi Haura Institute.');
-    close();
-    history.replaceState(null,'',`?verify=${encodeURIComponent(rec.serial)}`);
-    verifyHandled=false;
-    return checkPublicVerification();
-  }
-
-  if(kind==='submit-charity'){
-    ready();
-    const donorName=String(data.get('donorName')||'Hamba Allah').trim()||'Hamba Allah';
-    const amount=Number(data.get('amount')||0);
-    const note=String(data.get('note')||'').trim();
-    if(amount<1000)throw new Error('Nominal minimal Rp 1.000.');
-    const up=await B.uploadFile(`donations/${uid()}`,data.get('proof'),{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    await B.add('donations',{
-      userId:me?.uid||'guest',
-      donorName,
-      amount,
-      note,
-      proofPath:up.path,
-      status:'pending',
-      createdAt:B.stamp()
-    });
-    close();
-    return toast('Terima kasih! Konfirmasi amal Anda sedang diverifikasi.');
-  }
-
-  if(kind==='charity-config'){
-    adminOnly();
-    const ch={
-      ...(state.cms.charity||{}),
-      enabled:Boolean(data.get('enabled')),
-      title:String(data.get('title')||'Celengan Amal Haura Institute').trim(),
-      description:String(data.get('description')||'').trim()
-    };
-    await B.saveCMS({...state.cms,charity:ch});
-    renderPublicCharity();
-    return toast('Pengaturan Celengan Amal disimpan.');
-  }
-
-  if(kind==='distribute-charity'){
-    adminOnly();
-    const amount=Number(data.get('amount')||0);
-    const distributionTarget=String(data.get('distributionTarget')||'').trim();
-    if(amount<=0)throw new Error('Nominal penyaluran tidak valid.');
-    await B.add('donations',{
-      userId:me.uid,
-      donorName:'Penyaluran Dana Sosial',
-      amount,
-      distributionTarget,
-      note:distributionTarget,
-      status:'distributed',
-      createdAt:B.stamp(),
-      confirmedAt:B.stamp()
-    });
-    renderPublicCharity();
-    renderCMS();
-    return toast('Penyaluran dana amal berhasil dicatat.');
-  }
-
-  if(kind==='add-banner'){
-    adminOnly();
-    const file=data.get('bannerFile');
-    if(!file||!file.size)throw new Error('Pilih file foto banner terlebih dahulu.');
-    const up=await B.uploadFile(`banners/${uid()}`,file,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    const nextBanners=[...(state.cms.banners||[]),{
-      id:uid(),
-      imagePath:up.path,
-      title:String(data.get('title')||'').trim(),
-      caption:String(data.get('caption')||'').trim(),
-      createdAt:Date.now()
-    }];
-    await B.saveCMS({...state.cms,banners:nextBanners});
-    bannerIdx=nextBanners.length-1;
-    renderTopBannerSlider();
-    renderCMS();
-    return toast('Foto ditambahkan ke galeri banner atas.');
-  }
-
-  if(kind==='save-evaluation-exam'){
-    adminOnly();
-    const meta=readBuilderFormIntoState();
-    const title=String(meta.title||'').trim();
-    const programId=String(meta.programId||'').trim();
-    const targetBatch=String(meta.targetBatch||'ALL').trim()||'ALL';
-    const durationMinutes=Math.max(1,Math.min(300,Number(meta.durationMinutes||30)));
-    const description=String(meta.description||'').trim();
-    const active=Boolean(meta.active);
-    const prog=state.programs.find(p=>p.id===programId);
-    if(!title)throw new Error('Judul evaluasi wajib diisi.');
-    if(!programId)throw new Error('Pilih pelatihan terkait.');
-
-    const cleanQuestions=builderQuestions.map((q,idx)=>{
-      const qText=String(q.text||'').trim();
-      const opts=(q.options||[]).map(o=>String(o||'').trim()).filter(o=>o.length>0);
-      const ansIdx=Number(q.answerIndex||0);
-      if(!qText)throw new Error(`Pertanyaan soal nomor ${idx+1} masih kosong.`);
-      if(opts.length<2)throw new Error(`Soal nomor ${idx+1} minimal harus memiliki 2 pilihan jawaban.`);
-      if(ansIdx<0||ansIdx>=opts.length)throw new Error(`Kunci jawaban soal nomor ${idx+1} tidak valid.`);
-      return {
-        id:q.id||('q_'+idx+'_'+uid().slice(0,5)),
-        text:qText,
-        options:opts,
-        answerIndex:ansIdx,
-        explanation:String(q.explanation||'').trim()
-      };
-    });
-    if(!cleanQuestions.length)throw new Error('Minimal harus ada 1 soal.');
-
-    const payload={
-      title,
-      programId,
-      programTitle:prog?.title||'',
-      targetBatch,
-      durationMinutes,
-      description,
-      active,
-      questions:cleanQuestions,
-      updatedAt:B.stamp()
-    };
-
-    if(meta.editId){
-      await B.patch('evaluations',meta.editId,payload);
-      const idx=state.evaluations.findIndex(x=>x.id===meta.editId);
-      if(idx>=0)state.evaluations[idx]={...state.evaluations[idx],...payload};
-      builderQuestions=[defaultQuestionItem(1)];
-      renderEvaluationsAdmin(null);
-      return toast('Evaluasi digital berhasil diperbarui.');
-    }else{
-      const docRef=await B.add('evaluations',{...payload,createdAt:B.stamp()});
-      state.evaluations=[{id:docRef.id,...payload},...state.evaluations];
-      builderQuestions=[defaultQuestionItem(1)];
-      renderEvaluationsAdmin(null);
-      return toast('Evaluasi digital baru berhasil disimpan.');
-    }
-  }
-
-  if(kind==='submit-evaluation-exam'){
-    member();
-    const evalId=form.dataset.evalId;
-    const ev=(state.evaluations||[]).find(x=>x.id===evalId);
-    if(!ev)throw new Error('Evaluasi tidak ditemukan.');
-    const answers={};
-    for(const q of (ev.questions||[])){
-      const val=data.get('q_'+q.id);
-      if(val!==null && val!==undefined && val!==''){
-        answers[q.id]=Number(val);
-      }
-    }
-    const btn=$('#eval-submit-btn');
-    if(btn){btn.disabled=true;btn.textContent='Mengirim & Menghitung Nilai…';}
-    try{
-      const res=await B.submitEvaluation({evaluationId:evalId,answers});
-      stopEvalCountdown();
-      activeEvalSession=null;
-      const sub=res?.submission;
-      if(sub){
-        const idx=state.evaluationSubmissions.findIndex(s=>s.id===sub.id);
-        if(idx>=0)state.evaluationSubmissions[idx]=sub;
-        else state.evaluationSubmissions=[sub,...state.evaluationSubmissions];
-      }
-      renderMemberEvaluations(true);
-      if(sub)openSubmissionRecapModal(sub);
-      toast(`Evaluasi selesai! Nilai Anda: ${res?.score??0}/100 (${res?.predicate||''})`);
-    }catch(err){
-      if(btn){btn.disabled=false;btn.textContent='Kumpulkan & Hitung Nilai Otomatis';}
-      throw err;
-    }
-    return;
-  }
-
-  if(kind==='order-physical-book'){
-    member();
-    const alkesId=form.dataset.alkes;
-    const item=state.alkes.find(a=>a.id===alkesId);
-    if(!item)throw new Error('Produk buku fisik tidak ditemukan.');
-    const qty=Math.max(1,Number(data.get('qty')||1));
-    const shippingNote=String(data.get('shippingNote')||'').trim();
-    const subtotal=Number(item.price)*qty;
-    const up=await B.uploadFile(`alkesOrders/${me.uid}/${uid()}`,data.get('proof'),{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    await B.add('alkesOrders',{
-      userId:me.uid,
-      items:[{alkesId:item.id,name:item.name,unit:item.unit||'Eks',price:Number(item.price),qty,subtotal}],
-      totalAmount:subtotal,
-      shippingNote,
-      proofPath:up.path,
-      status:'pending',
-      createdAt:B.stamp()
-    });
-    close();
-    return toast('Pesanan buku fisik terkirim. Menunggu verifikasi admin.');
-  }
-
-  if(kind==='save-ukom-progress'){
-    member();
-    const enr=state.enrollments.find(e=>e.id===form.dataset.id);
-    if(!enr)throw new Error('Data tidak ditemukan.');
-    const ukomChecklist={};
-    for(const step of UKOM_STEPS){
-      ukomChecklist[step.key]={
-        done:Boolean(data.get('done_'+step.key)),
-        note:String(data.get('note_'+step.key)||'').trim()
-      };
-    }
-    await B.patch('enrollments',enr.id,{ukomChecklist,updatedAt:B.stamp()});
-    close();
-    return toast('Progres belajar UKOM disimpan.');
-  }
-
-  if(kind==='save-ukom-review'){
-    adminOnly();
-    const enr=state.enrollments.find(e=>e.id===form.dataset.id);
-    if(!enr)throw new Error('Data tidak ditemukan.');
-    await B.patch('enrollments',enr.id,{
-      ukomStage:String(data.get('ukomStage')||'').trim(),
-      evaluationNote:String(data.get('evaluationNote')||'').trim(),
-      updatedAt:B.stamp()
-    });
-    close();
-    return toast('Progres bimbingan UKOM diperbarui.');
-  }
-
-  if(kind==='save-pmk-docs'){
-    member();
-    const enr=state.enrollments.find(e=>e.id===form.dataset.id);
-    if(!enr)throw new Error('Data tidak ditemukan.');
-    const pmkChecklist={};
-    for(const step of PMK_STEPS){
-      pmkChecklist[step.key]={
-        done:Boolean(data.get('done_'+step.key)),
-        note:String(data.get('note_'+step.key)||'').trim()
-      };
-    }
-    const patch={pmkChecklist,updatedAt:B.stamp()};
-    const docFile=data.get('pmkFile');
-    if(docFile && docFile.size>0){
-      const up=await B.uploadFile(`pmkDocs/${me.uid}/${uid()}`,docFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      patch.pmkDocPath=up.path;
-    }
-    await B.patch('enrollments',enr.id,patch);
-    close();
-    return toast('Checklist & berkas PMK berhasil disimpan.');
-  }
-
-  if(kind==='save-pmk-review'){
-    adminOnly();
-    const enr=state.enrollments.find(e=>e.id===form.dataset.id);
-    if(!enr)throw new Error('Data tidak ditemukan.');
-    await B.patch('enrollments',enr.id,{
-      pmkStage:String(data.get('pmkStage')||'').trim(),
-      evaluationNote:String(data.get('evaluationNote')||'').trim(),
-      updatedAt:B.stamp()
-    });
-    close();
-    return toast('Tahap & arahan bimbingan PMK diperbarui.');
-  }
-
-  if(kind==='add-baju'){
-    adminOnly();
-    let imagePath='';
-    const imgFile=data.get('bajuImg');
-    if(imgFile && imgFile.size>0){
-      const up=await B.uploadFile(`alkesCatalog/${uid()}`,imgFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      imagePath=up.path;
-    }
-    await B.add('alkes',{
-      kind:'baju',
-      name:'[PO Baju] '+String(data.get('name')||'').trim(),
-      price:Number(data.get('price')||0),
-      sizes:String(data.get('sizes')||'S, M, L, XL, XXL').trim(),
-      estimate:String(data.get('estimate')||'10 - 14 Hari Kerja').trim(),
-      unit:'Set',
-      description:String(data.get('description')||'').trim(),
-      imagePath,
-      archived:false,
-      createdAt:B.stamp()
-    });
-    renderBajuAdmin(true);
-    return toast('Katalog PO Baju Kesehatan ditambahkan.');
-  }
-
-  if(kind==='order-baju'){
-    member();
-    const bajuList=state.alkes.filter(a=>a.kind==='baju');
-    const items=[];
-    let total=0;
-    for(const item of bajuList){
-      const q=Number(bajuCart[item.id]||0);
-      if(q>0){
-        const sub=Number(item.price)*q;
-        total+=sub;
-        items.push({alkesId:item.id,name:item.name,unit:item.unit||'Set',price:Number(item.price),qty:q,subtotal:sub});
-      }
-    }
-    if(!items.length || total<=0)throw new Error('Pilih minimal 1 baju.');
-    const sizeDetail=String(data.get('sizeDetail')||'').trim();
-    const embroideryName=String(data.get('embroideryName')||'').trim();
-    const shippingNote=`Ukuran/Warna: ${sizeDetail}${embroideryName?` · Bordir: ${embroideryName}`:''} · Kirim: ${String(data.get('shippingNote')||'').trim()}`;
-    const up=await B.uploadFile(`alkesOrders/${me.uid}/${uid()}`,data.get('proof'),{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    await B.add('alkesOrders',{
-      userId:me.uid,
-      items,
-      totalAmount:total,
-      shippingNote,
-      proofPath:up.path,
-      status:'pending',
-      createdAt:B.stamp()
-    });
-    bajuCart={};
-    renderMemberBaju(true);
-    return toast('Pesanan PO Baju Kesehatan terkirim.');
-  }
-
-if(kind==='save-cert-config'){
-    adminOnly();
-    const prevCfg=state.cms?.certConfig||{};
-    let signaturePath=prevCfg.signaturePath||'';
-    let leftSignaturePath=prevCfg.leftSignaturePath||'';
-    let stampPath=prevCfg.stampPath||'';
-    const sigFile=data.get('signatureFile');
-    if(sigFile && sigFile.size>0){
-      const up=await B.uploadFile(`certAssets/sign_${uid()}`,sigFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(signaturePath)await B.removeFile(signaturePath).catch(()=>{});
-      signaturePath=up.path;
-      certImages.right=await B.fileURL(up.path).catch(()=>certImages.right);
-    }
-    const leftSigFile=data.get('leftSignatureFile');
-    if(leftSigFile && leftSigFile.size>0){
-      const up=await B.uploadFile(`certAssets/left_${uid()}`,leftSigFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(leftSignaturePath)await B.removeFile(leftSignaturePath).catch(()=>{});
-      leftSignaturePath=up.path;
-      certImages.left=await B.fileURL(up.path).catch(()=>certImages.left);
-    }
-    const stampFile=data.get('stampFile');
-    if(stampFile && stampFile.size>0){
-      const up=await B.uploadFile(`certAssets/stamp_${uid()}`,stampFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(stampPath)await B.removeFile(stampPath).catch(()=>{});
-      stampPath=up.path;
-      certImages.stamp=await B.fileURL(up.path).catch(()=>certImages.stamp);
-    }
-
-    const prevActionCodes=prevCfg.actionCodes||{};
-    const nextActionCodes={};
-    for(const p of state.programs){
-      const raw=String(data.get('actionCode_'+p.id)||'').trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'');
-      if(raw){
-        nextActionCodes[p.id]={
-          code:raw,
-          programTitle:p.title||'',
-          lastSeq:Number(prevActionCodes[p.id]?.lastSeq||0)
-        };
-      }
-    }
-
-    const nextCfg={
-      ...prevCfg,
-      institutionName:String(data.get('institutionName')||'HAURA INSTITUTE').trim(),
-      subtitle:String(data.get('subtitle')||'Center of Medical Excellence').trim(),
-      intro:String(data.get('intro')||'Diberikan kepada:').trim(),
-      signerName:String(data.get('signerName')||author).trim(),
-      signerTitle:String(data.get('signerTitle')||'Direktur Haura Institute').trim(),
-      signerIdNumber:String(data.get('signerIdNumber')||'').trim(),
-      leftSignerName:String(data.get('leftSignerName')||'').trim(),
-      leftSignerTitle:String(data.get('leftSignerTitle')||'').trim(),
-      city:String(data.get('city')||'Lombok Tengah').trim(),
-      bodyTemplate:String(data.get('bodyTemplate')||'').trim(),
-      signaturePath,
-      leftSignaturePath,
-      stampPath,
-      actionCodes:nextActionCodes,
-      predicateRules:{
-        minA:Number(data.get('minA')??85),
-        labelA:String(data.get('labelA')||'Sangat Memuaskan').trim()||'Sangat Memuaskan',
-        minB:Number(data.get('minB')??75),
-        labelB:String(data.get('labelB')||'Memuaskan').trim()||'Memuaskan',
-        minC:Number(data.get('minC')??60),
-        labelC:String(data.get('labelC')||'Cukup').trim()||'Cukup',
-        labelD:String(data.get('labelD')||'Kurang').trim()||'Kurang'
-      }
-    };
-    await B.saveCMS({...state.cms,certConfig:nextCfg});
-    renderCertificateEditor();
-    return toast('Konfigurasi sertifikat terpadu & multi-kode tindakan tersimpan.');
-  }
-
-  if(kind==='publish-cert-batch'){
-    adminOnly();
-    const pickedIds=[...document.querySelectorAll('.cert-pick:checked')].map(cb=>cb.value);
-    if(!pickedIds.length)throw new Error('Centang minimal satu peserta yang sudah lunas.');
-    const c=certificateData();
-    setBuffering(true, `Menyiapkan penerbitan ${pickedIds.length} sertifikat…`);
-    try{
-    const typedLeftName=String(c.leftName??'').trim();
-    const typedLeftTitle=String(c.leftTitle??'').trim();
-    const prevCertCfg=state.cms?.certConfig||{};
-    if(typedLeftName!==String(prevCertCfg.leftSignerName||'') || typedLeftTitle!==String(prevCertCfg.leftSignerTitle||'')){
-      const updatedCertCfg={...prevCertCfg, leftSignerName:typedLeftName, leftSignerTitle:typedLeftTitle};
-      state.cms={...state.cms, certConfig:updatedCertCfg};
-      await B.saveCMS(state.cms);
-    }
-    const {jsPDF}=await import('../vendor/pdf.js');
-    const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
-    let pageIdx=0;
-
-    for(let i=0;i<pickedIds.length;i++){
-      setBuffering(true, `Menerbitkan & merender sertifikat ${i+1} / ${pickedIds.length}…`);
-      const enr=state.enrollments.find(e=>e.id===pickedIds[i]);
-      if(!enr)continue;
-      const u=state.users.find(x=>x.id===enr.userId);
-      const prog=state.programs.find(p=>p.id===enr.programId);
-      const courseName=resolveCertificateCourseTitle(c, enr, prog);
-      const scInfo=resolveParticipantScoreAndPredicate(enr);
-      const autoPredicate=scInfo.predicate || computeAutoPredicate(scInfo.score) || 'Memuaskan';
-      const targetProgId=enr.programId || c.programSelectId || '';
-      const ac=(state.cms?.certConfig?.actionCodes && targetProgId) ? state.cms.certConfig.actionCodes[targetProgId] : null;
-      const autoPrefix=getActionCertPrefix(targetProgId);
-
-      let serial='';
-      if(B?.nextCertSerial){
-        const seqRes=await B.nextCertSerial({
-          programId:targetProgId,
-          code:ac?.code||'',
-          prefix:autoPrefix
+document.addEventListener('pointerdown', markUserActivity, {passive:true});
+document.addEventListener('keydown', markUserActivity, {passive:true});
+document.addEventListener('input', markUserActivity, {passive:true});
+document.addEventListener('change', e=>{
+  markUserActivity();
+  const target=e.target;
+  if(target?.matches?.('#eval-exam-form input[type="radio"]')){
+    const qid=target.dataset.qid;
+    if(qid && activeEvalSession){
+      activeEvalSession.answers[qid]=Number(target.value);
+      const qCard=target.closest('.eval-question-card');
+      if(qCard){
+        qCard.querySelectorAll('.eval-option').forEach(lbl=>{
+          const inp=lbl.querySelector('input[type="radio"]');
+          lbl.classList.toggle('selected', Boolean(inp && inp.checked));
         });
-        serial=typeof seqRes==='string' ? seqRes : (seqRes?.serial || seqRes?.serials?.[0] || nextAutoSerial(i, targetProgId));
-      }else{
-        serial=nextAutoSerial(i, targetProgId);
       }
-
-      updateCertificate(enr, serial);
-      const canvas=await captureCertificate();
-      const up=await B.uploadFile(`certificates/${enr.userId}/${uid()}`,await new Promise(r=>canvas.toBlob(r,'image/jpeg',.92)),{maxBytes:5*1024*1024,types:['image/jpeg']});
-      await B.add('certificates',{
-        userId:enr.userId,
-        enrollmentId:enr.id,
-        programId:targetProgId,
-        title:courseName,
-        serial,
-        score:scInfo.score,
-        predicate:autoPredicate,
-        imagePath:up.path,
-        createdAt:B.stamp()
-      });
-
-      const certIndex={...(state.cms.certIndex||{})};
-      certIndex[serial]={
-        serial,
-        name:u?.fullTitleName||u?.name||'Peserta',
-        institution:u?.institution||'',
-        course:courseName,
-        score:scInfo.score,
-        predicate:autoPredicate,
-        issuedDate:c.issued||new Date().toISOString().slice(0,10),
-        imagePath:up.path
-      };
-      state.cms.certIndex=certIndex;
-      await B.saveCMS({...state.cms,certIndex});
-
-      if(pageIdx>0)pdf.addPage('a4','landscape');
-      pdf.addImage(canvas.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
-      pageIdx++;
+      const cntEl=$('#eval-answered-count');
+      if(cntEl){
+        const qs=activeEvalSession.evaluation?.questions||[];
+        const done=qs.filter(q=>activeEvalSession.answers[q.id]!==undefined&&activeEvalSession.answers[q.id]!==null&&activeEvalSession.answers[q.id]!=='').length;
+        cntEl.textContent=String(done);
+      }
     }
-    if(pageIdx>0)pdf.save(`Sertifikat_${new Date().toISOString().slice(0,10)}.pdf`);
-    if($('#serial'))$('#serial').value=nextAutoSerial(0, c.programSelectId||'');
+    return;
+  }
+  if(target?.id==='eval-filter-prog'){evalFilterProg=target.value;renderEvaluationsAdmin();return;}
+  if(target?.id==='eval-filter-batch'){evalFilterBatch=target.value;renderEvaluationsAdmin();return;}
+  if(target?.id==='finance-filter-program'){financeFilterProgram=target.value;renderFinanceAdmin(true);return;}
+  if(target?.id==='cert-filter-prog'){
+    certFilterProg=target.value;
+    if(certFilterProg!=='ALL'){
+      const genForm=$('#certificate-form');
+      const progSel=genForm?.querySelector('[name="programSelectId"]');
+      if(progSel)progSel.value=certFilterProg;
+      const serInp=genForm?.querySelector('[name="serial"]');
+      if(serInp)serInp.value=nextAutoSerial(0,certFilterProg);
+      const backArea=genForm?.querySelector('[name="backContent"]');
+      if(backArea)backArea.value=resolveProgramCompetenciesText(certFilterProg);
+    }
+    renderCertificateEditor();
+    return;
+  }
+  if(target?.id==='cert-filter-batch'){certFilterBatch=target.value;renderCertificateEditor();return;}
+  if(target?.id==='val-batch-filter'){valFilterBatch=target.value;renderValidation(true);return;}
+  if(target?.classList?.contains('cert-pick')){
+    updateCertSelectionBadge();
     updateCertificate();
-    return toast(`${pageIdx} sertifikat berhasil diterbitkan & diunduh.`);
-    }finally{
-      setBuffering(false);
+    return;
+  }
+  if(target?.id==='dist-target-type'){
+    const val=target.value;
+    if($('#dist-box-batch'))$('#dist-box-batch').hidden=val!=='batch';
+    if($('#dist-box-program'))$('#dist-box-program').hidden=val!=='program';
+    if($('#dist-box-users'))$('#dist-box-users').hidden=val!=='users';
+    return;
+  }
+  const certImgInput=target.closest('[data-cert-image]');
+  if(certImgInput&&target.files?.[0]){
+    const file=target.files[0];
+    B.checkFile(file,['image/jpeg','image/png','image/webp'],5).then(async()=>{
+      const dataUrl=await blobData(file);
+      certImages[certImgInput.dataset.certImage]=dataUrl;
+      updateCertificate();
+    }).catch(fail);
+    return;
+  }
+  if(target?.closest?.('#cert-config-form')){
+    const cfgForm=target.closest('#cert-config-form');
+    if(target.name==='partnerLogoFile' && target.files?.[0]){
+      const f=target.files[0];
+      B.checkFile(f,['image/jpeg','image/png','image/webp'],5).then(async()=>{
+        const dUrl=await blobData(f);
+        certImages.partner=dUrl;
+        updateCertificate(null,null,null,{partnerLogoSrc:dUrl});
+      }).catch(fail);
     }
-  }
-
-  if(kind==='distribute-ebook'){
-    adminOnly();
-    const ebookId=String(data.get('ebookId')||'').trim();
-    const targetType=String(data.get('targetType')||'all').trim();
-    const batch=String(data.get('batch')||'').trim();
-    const programId=String(data.get('programId')||'').trim();
-    const approvedUsers=state.users.filter(u=>u.status==='approved');
-    let userIds=[];
-
-    if(!ebookId)throw new Error('Pilih buku digital yang akan didistribusikan.');
-    if(targetType==='all'){
-      userIds=approvedUsers.map(u=>u.id);
-    }else if(targetType==='batch'){
-      if(!batch)throw new Error('Pilih angkatan / kelas target.');
-      userIds=approvedUsers.filter(u=>String(u.batch||'').trim().toLowerCase()===batch.toLowerCase()).map(u=>u.id);
-      if(!userIds.length)throw new Error(`Tidak ada peserta aktif di angkatan "${batch}".`);
-    }else if(targetType==='program'){
-      if(!programId)throw new Error('Pilih program pelatihan target.');
-      const enrUserIds=new Set(state.enrollments.filter(e=>e.programId===programId).map(e=>e.userId));
-      userIds=approvedUsers.filter(u=>enrUserIds.has(u.id)).map(u=>u.id);
-      if(!userIds.length)throw new Error('Belum ada peserta aktif pada program tersebut.');
-    }else if(targetType==='users'){
-      userIds=[...document.querySelectorAll('.dist-user-pick:checked')].map(cb=>cb.value);
-      if(!userIds.length)throw new Error('Centang minimal satu peserta target.');
+    if(target.name==='leftSignatureFile' && target.files?.[0]){
+      const f=target.files[0];
+      B.checkFile(f,['image/jpeg','image/png','image/webp'],5).then(async()=>{
+        certImages.left=await blobData(f);
+        updateCertificate();
+      }).catch(fail);
     }
-
-    setBuffering(true, `Membagikan buku ke ${userIds.length} peserta…`);
-    try{
-      const res=await B.distributeEbook({ebookId,targetType,batch,programId,userIds});
-      close();
-      renderModuleAdmin();
-      const added=Number(res?.distributedCount ?? res?.addedCount ?? res?.created ?? userIds.length);
-      const skipped=Number(res?.skippedCount ?? res?.skipped ?? 0);
-      return toast(`Buku berhasil dibagikan ke ${added} penerima${skipped>0?` (${skipped} duplikat dilewati)`:''}.`);
-    }finally{
-      setBuffering(false);
+    if(target.name==='signatureFile' && target.files?.[0]){
+      const f=target.files[0];
+      B.checkFile(f,['image/jpeg','image/png','image/webp'],5).then(async()=>{
+        certImages.right=await blobData(f);
+        updateCertificate();
+      }).catch(fail);
     }
-  }
-
-  if(kind==='paid-enroll'){
-    member();
-    const programId=form.dataset.id;
-    const amount=Number(data.get('amount')||0);
-    const up=await B.uploadFile(`paymentProofs/${me.uid}/${uid()}`,data.get('proof'),{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    await B.submitPaidEnrollment({programId,amount,proofPath:up.path,method:'transfer'});
-    close();
-    return toast('Pendaftaran & bukti pembayaran terkirim.');
-  }
-
-  if(kind==='submit-installment'){
-    member();
-    const enrollmentId=form.dataset.id;
-    const amount=Number(data.get('amount')||0);
-    const up=await B.uploadFile(`paymentProofs/${me.uid}/${uid()}`,data.get('proof'),{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    await B.submitInstallment({enrollmentId,amount,proofPath:up.path,method:'transfer'});
-    close();
-    return toast('Bukti pelunasan terkirim.');
-  }
-
-  if(kind==='record-cash-payment'){
-    adminOnly();
-    const enrollmentId=form.dataset.enr;
-    const amount=Number(data.get('amount')||0);
-    const note=String(data.get('note')||'Pembayaran tunai lunas').trim();
-    const markFull=Boolean(data.get('markAsPaidFull'));
-    const enr=state.enrollments.find(e=>e.id===enrollmentId);
-    const prevPaid=enr ? Number(HauraFinance.billingBreakdown(enr).paidAmount||0) : 0;
-    const res=await B.recordCashPayment({enrollmentId,amount,note});
-    const targetEnrId=res?.enrollmentId || enrollmentId;
-    if(markFull && targetEnrId){
-      await B.patch('enrollments', targetEnrId, {
-        paymentStatus: 'paid_full',
-        forcePaidFull: true,
-        billedTotal: prevPaid + amount,
-        updatedAt: B.stamp()
-      });
+    if(target.name==='stampFile' && target.files?.[0]){
+      const f=target.files[0];
+      B.checkFile(f,['image/jpeg','image/png','image/webp'],5).then(async()=>{
+        certImages.stamp=await blobData(f);
+        updateCertificate();
+      }).catch(fail);
     }
-    close();
-    if(res?.receipt){
-      openReceiptWindow(res.receipt);
+    syncCertConfigFormToGenerator(cfgForm);
+    updateCertificate();
+    return;
+  }
+  if(target?.closest?.('#certificate-form')){
+    if(target.name==='programSelectId'){
+      const pId=target.value||'';
+      const genForm=$('#certificate-form');
+      const serInp=genForm?.querySelector('[name="serial"]');
+      if(serInp)serInp.value=nextAutoSerial(0,pId);
+      const cfgForm=$('#cert-config-form');
+      const cfgCompVal=cfgForm && pId ? String(new FormData(cfgForm).get('programComp_'+pId)||'').trim() : '';
+      const backArea=genForm?.querySelector('[name="backContent"]');
+      if(backArea)backArea.value=cfgCompVal || resolveProgramCompetenciesText(pId);
     }
-    return toast(res?.receiptNumber?`Tunai tercatat! Kuitansi: ${res.receiptNumber}`:'Pembayaran tunai dicatat.');
+    updateCertificate();
+    return;
   }
-
-  if(kind==='direct-cash-enroll'){
-    adminOnly();
-    const userId=String(data.get('userId')||'').trim();
-    const programId=String(data.get('programId')||'').trim();
-    const amount=Number(data.get('amount')||0);
-    const note=String(data.get('note')||'Pendaftaran & pembayaran tunai langsung').trim();
-    const markFull=Boolean(data.get('markAsPaidFull'));
-    const res=await B.directCashEnroll({userId,programId,amount,note});
-    if(markFull && res?.enrollmentId){
-      await B.patch('enrollments', res.enrollmentId, {
-        paymentStatus: 'paid_full',
-        forcePaidFull: true,
-        billedTotal: amount,
-        updatedAt: B.stamp()
-      });
-    }
-    close();
-    if(res?.receipt){
-      openReceiptWindow(res.receipt);
-    }
-    return toast(res?.receiptNumber?`Peserta terdaftar & kuitansi terbit: ${res.receiptNumber}`:'Peserta terdaftar.');
+  if(target?.name==='score'&&target.closest?.('[data-form="save-grade"]')){
+    const predEl=$('#grade-pred');
+    if(predEl)predEl.value=computeAutoPredicate(target.value);
   }
-
-  if(kind==='save-grade'){
-    adminOnly();
-    const rawScore=data.get('score');
-    const scoreVal=(rawScore===null||rawScore==='')?null:Number(rawScore);
-    const predVal=scoreVal!==null&&Number.isFinite(scoreVal)?computeAutoPredicate(scoreVal):'';
-    await B.patch('enrollments',form.dataset.id,{
-      score:scoreVal,
-      predicate:predVal,
-      evaluationNote:String(data.get('evaluationNote')||'').trim(),
-      updatedAt:B.stamp()
-    });
-    close();
-    return toast('Nilai evaluasi tersimpan.');
-  }
-
-  if(kind==='finance-config'){
-    adminOnly();
-    let qrisPath=state.cms.qrisPath||'';
-    const qrisFile=data.get('qris');
-    if(qrisFile && qrisFile.size>0){
-      const up=await B.uploadFile(`qris/${uid()}`,qrisFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(qrisPath)await B.removeFile(qrisPath).catch(()=>{});
-      qrisPath=up.path;
-    }
-    await B.saveCMS({
-      ...state.cms,
-      qrisPath,
-      paymentInfo:String(data.get('paymentInfo')||'').trim(),
-      chatFee:Number(data.get('chatFee')||0),
-      chatDurationLabel:String(data.get('chatDurationLabel')||'30 Hari').trim()
-    });
-    renderFinanceAdmin(true);
-    return toast('Pengaturan keuangan disimpan.');
-  }
-
-  if(kind==='add-alkes'){
-    adminOnly();
-    let imagePath='';
-    const imgFile=data.get('alkesImg');
-    if(imgFile && imgFile.size>0){
-      const up=await B.uploadFile(`alkesCatalog/${uid()}`,imgFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      imagePath=up.path;
-    }
-    await B.add('alkes',{
-      kind:'alkes',
-      name:String(data.get('name')||'').trim(),
-      unit:String(data.get('unit')||'Set').trim(),
-      price:Number(data.get('price')||0),
-      description:String(data.get('description')||'').trim(),
-      imagePath,
-      archived:false,
-      createdAt:B.stamp()
-    });
-    if(tab==='alkes-admin')renderAlkesAdmin(true);
-    else renderFinanceAdmin(true);
-    return toast('Produk alkes ditambahkan.');
-  }
-  if(kind==='edit-alkes'){
-    adminOnly();
-    const existing=state.alkes.find(a=>a.id===form.dataset.id);
-    if(!existing)throw new Error('Item alkes tidak ditemukan.');
-    let imagePath=existing.imagePath||'';
-    const imgFile=data.get('alkesImg');
-    if(imgFile && imgFile.size>0){
-      const up=await B.uploadFile(`alkesCatalog/${uid()}`,imgFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(imagePath)await B.removeFile(imagePath).catch(()=>{});
-      imagePath=up.path;
-    }
-    await B.patch('alkes',existing.id,{
-      name:String(data.get('name')||'').trim(),
-      unit:String(data.get('unit')||'Set').trim(),
-      price:Number(data.get('price')||0),
-      description:String(data.get('description')||'').trim(),
-      imagePath,
-      updatedAt:B.stamp()
-    });
-    close();
-    if(tab==='alkes-admin')renderAlkesAdmin(true);
-    else renderFinanceAdmin(true);
-    return toast('Item alkes diperbarui.');
-  }
-
-  if(kind==='order-alkes'){
-    member();
-    const alkesList=state.alkes.filter(a=>!a.kind||a.kind==='alkes');
-    const items=[];
-    let total=0;
-    for(const item of alkesList){
-      const q=Number(alkesCart[item.id]||0);
-      if(q>0){
-        const sub=Number(item.price)*q;
-        total+=sub;
-        items.push({alkesId:item.id,name:item.name,unit:item.unit,price:Number(item.price),qty:q,subtotal:sub});
-      }
-    }
-    if(!items.length || total<=0)throw new Error('Pilih minimal 1 item alkes.');
-    const shippingNote=String(data.get('shippingNote')||'').trim();
-    const up=await B.uploadFile(`alkesOrders/${me.uid}/${uid()}`,data.get('proof'),{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    await B.add('alkesOrders',{
-      userId:me.uid,
-      items,
-      totalAmount:total,
-      shippingNote,
-      proofPath:up.path,
-      status:'pending',
-      createdAt:B.stamp()
-    });
-    alkesCart={};
-    if(tab==='alkes')renderMemberAlkes(true);
-    else renderMemberChatAndAlkes(true);
-    return toast('Pesanan alkes terkirim.');
-  }
-
-  if(kind==='subscribe-chat'){
-    member();
-    const fee=Number(state.cms.chatFee||0);
-    if(fee<=0)throw new Error('Biaya diskusi belum diatur.');
-    const up=await B.uploadFile(`chatPayments/${me.uid}/${uid()}`,data.get('proof'),{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-    await B.add('chatPayments',{
-      userId:me.uid,
-      amount:fee,
-      durationLabel:state.cms.chatDurationLabel||'30 Hari',
-      proofPath:up.path,
-      status:'pending',
-      createdAt:B.stamp()
-    });
-    renderMemberChatAndAlkes(true);
-    return toast('Bukti langganan diskusi terkirim.');
-  }
-
-  if(kind==='add-expense'){
-    adminOnly();
-    await B.add('expenses',{
-      programId:String(data.get('programId')||'').trim(),
-      category:String(data.get('category')||'BMHP').trim(),
-      description:String(data.get('description')||'').trim(),
-      amount:Number(data.get('amount')||0),
-      date:String(data.get('date')||'').trim(),
-      createdAt:B.stamp()
-    });
-    return toast('Pengeluaran dicatat.');
-  }
-
-  if(kind==='cms'){
-    adminOnly();
-    let logoPath=state.cms.logoPath||'';
-    const logoFile=data.get('logoFile');
-    if(logoFile && logoFile.size>0){
-      const up=await B.uploadFile(`branding/logo_${uid()}`,logoFile,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      if(logoPath)await B.removeFile(logoPath).catch(()=>{});
-      logoPath=up.path;
-    }
-    let videoPath=state.cms.videoPath||'';
-    const videoFile=data.get('videoFile');
-    if(videoFile && videoFile.size>0){
-      const up=await B.uploadFile(`hero/${uid()}`,videoFile,{maxBytes:10*1024*1024,types:['video/mp4','video/webm']});
-      if(videoPath)await B.removeFile(videoPath).catch(()=>{});
-      videoPath=up.path;
-    }
-    await B.saveCMS({
-      ...state.cms,
-      logoText:String(data.get('logoText')||'HAURA').trim(),
-      logoPath,
-      welcomeTitle:String(data.get('welcomeTitle')||'').trim(),
-      welcomeText:String(data.get('welcomeText')||'').trim(),
-      videoUrl:String(data.get('videoUrl')||'').trim(),
-      videoPath
-    });
-    applyBrandLogos();
-    publicRender();
-    renderCMS();
-    return toast('Pengaturan beranda & video disimpan.');
-  }
-
-  if(kind==='program'||kind==='program-ukom'||kind==='program-pmk'){
-    adminOnly();
-    const progKind=kind==='program-ukom'?'ukom':(kind==='program-pmk'?'pmk':'training');
-    await B.add('programs',{
-      kind:progKind,
-      title:String(data.get('title')||'').trim(),
-      description:String(data.get('description')||'').trim(),
-      totalFee:Number(data.get('totalFee')||0),
-      minDownPayment:Number(data.get('minDownPayment')||0),
-      archived:false,
-      createdAt:B.stamp()
-    });
-    form.reset();
-    if(progKind==='ukom')renderUKOMAdmin(true);
-    else if(progKind==='pmk')renderPMKAdmin(true);
-    else renderCMS();
-    return toast('Program berhasil ditambahkan.');
-  }
-
-  if(kind==='edit-program'){
-    adminOnly();
-    await B.patch('programs',form.dataset.id,{
-      title:String(data.get('title')||'').trim(),
-      description:String(data.get('description')||'').trim(),
-      totalFee:Number(data.get('totalFee')||0),
-      minDownPayment:Number(data.get('minDownPayment')||0)
-    });
-    close();
-    return toast('Program diperbarui.');
-  }
-
-  if(kind==='news'){
-    adminOnly();
-    await B.add('news',{title:String(data.get('title')||'').trim(),content:String(data.get('content')||'').trim(),archived:false,createdAt:B.stamp()});
-    form.reset();
-    return toast('Berita dipublikasikan.');
-  }
-
-  if(kind==='module-html'){
-    adminOnly();
-    const title=String(data.get('title')||'').trim();
-    const description=String(data.get('description')||'').trim();
-    const userId=String(data.get('userId')||'all').trim()||'all';
-    const physicalPrice=Math.max(0,Number(data.get('physicalPrice')||0));
-    const file=data.get('htmlFile');
-    let htmlStr='';
-    if(file && file.size>0){
-      if(file.size>5*1024*1024)throw new Error('Ukuran file HTML maksimal 5 MB.');
-      htmlStr=await file.text();
-    }else{
-      htmlStr=String(data.get('htmlCode')||'');
-    }
-    if(!htmlStr.trim())throw new Error('Upload file HTML atau tempelkan kode HTML buku digital.');
-
-    let physicalAlkesId='';
-    if(physicalPrice>0){
-      const alkesRef=await B.add('alkes',{
-        kind:'book_physical',
-        name:'[Buku Fisik] '+title,
-        unit:'Eks',
-        price:physicalPrice,
-        description:description||'Edisi buku cetak resmi Haura Institute.',
-        archived:false,
-        createdAt:B.stamp()
-      });
-      physicalAlkesId=alkesRef.id;
-    }
-
-    const blob=new Blob([htmlStr],{type:'text/html;charset=utf-8'});
-    const up=await B.uploadFile(`ebooks/${userId}/${uid()}.html`,blob,{maxBytes:5*1024*1024,types:['text/html']});
-    await B.add('ebooks',{
-      title,description,userId,kind:'html',htmlPath:up.path,physicalPrice,physicalAlkesId,createdAt:B.stamp()
-    });
-    form.reset();
-    renderModuleAdmin();
-    return toast('Buku digital berhasil dipublikasikan.');
-  }
-
-  if(kind==='chat'){
-    member();
-    if(!admin && !hasEffectiveChatAccess())throw new Error('Akses diskusi belum aktif.');
-    const text=String(data.get('text')||'').trim();
-    if(!text)return;
-    const send=B.F.httpsCallable(B.functionsInstance(),'sendMessage');
-    await send({peerId:admin?targetChat:me.uid,text});
-    form.reset();
-  }
-
-  if(kind==='sbar'){
-    member();
-    const send=B.F.httpsCallable(B.functionsInstance(),'sendMessage');
-    await send({peerId:me.uid,kind:'sbar',sbar:Object.fromEntries(['s','b','a','r'].map(k=>[k,String(data.get(k)||'').trim()]))});
-    close();
-    toast('Laporan SBAR terkirim.');
-  }
-}
-
-/* ============================================================================
-   EVENT LISTENERS & INISIALISASI APLIKASI
-   ============================================================================ */
+});
+ 
 document.addEventListener('click',async event=>{
   markUserActivity();
-  const el=event.target.closest('[data-action]');
-  if(!el)return;
-  if(el.tagName==='A')return;
-  event.preventDefault();
-  try{await doAction(el.dataset.action,el);}catch(e){fail(e);}
-});
-
-document.addEventListener('submit',async event=>{
-  markUserActivity();
-  const form=event.target.closest('form[data-form]');
-  if(!form)return;
-  event.preventDefault();
-  const data=new FormData(form);
-  const btn=form.querySelector('button[type="submit"]');
-  if(btn)btn.disabled=true;
-  try{await submitForm(form,data);}catch(e){fail(e);}finally{if(btn)btn.disabled=false;}
-});
-
-document.addEventListener('change',async event=>{
-  markUserActivity();
-  if(event.target.name==='q_ans' && event.target.closest('.eval-builder-q')){
-    const meta=readBuilderFormIntoState();
-    renderEvaluationsAdmin(meta);
-    return;
-  }
-  const radio=event.target.closest('input[type="radio"][data-qid]');
-  if(radio && activeEvalSession){
-    const qid=radio.dataset.qid;
-    activeEvalSession.answers[qid]=Number(radio.value);
-    radio.closest('.eval-options')?.querySelectorAll('.eval-option').forEach(lbl=>{
-      lbl.classList.toggle('selected',lbl.contains(radio));
-    });
-    const qs=activeEvalSession.evaluation?.questions||[];
-    const ansCount=qs.filter(q=>activeEvalSession.answers[q.id]!==undefined&&activeEvalSession.answers[q.id]!==null&&activeEvalSession.answers[q.id]!=='').length;
-    const cntEl=$('#eval-answered-count');
-    if(cntEl)cntEl.textContent=String(ansCount);
-    return;
-  }
-if(event.target.id==='dist-target-type'){
-    const val=event.target.value;
-    if($('#dist-box-batch'))$('#dist-box-batch').hidden=(val!=='batch');
-    if($('#dist-box-program'))$('#dist-box-program').hidden=(val!=='program');
-    if($('#dist-box-users'))$('#dist-box-users').hidden=(val!=='users');
-    return;
-  }
-  if(event.target.id==='cert-program-select'){
-    const progId=event.target.value||'';
-    if($('#serial'))$('#serial').value=nextAutoSerial(0,progId);
-    updateCertificate();
-    return;
-  }
-  if(event.target.id==='eval-filter-prog'){evalFilterProg=event.target.value;renderEvaluationsAdmin();return;}
-  if(event.target.id==='eval-filter-batch'){evalFilterBatch=event.target.value;renderEvaluationsAdmin();return;}
-  if(event.target.id==='finance-filter'){financeFilterProgram=event.target.value;renderFinanceAdmin(true);hydrate();return;}
-  if(event.target.id==='val-batch-filter'){valFilterBatch=event.target.value;renderValidation(true);return;}
-  if(event.target.id==='cert-filter-prog'){certFilterProg=event.target.value;renderCertificateEditor();return;}
-  if(event.target.id==='cert-filter-batch'){certFilterBatch=event.target.value;renderCertificateEditor();return;}
-
-  const certKey=event.target.dataset.certImage;
-  if(certKey){
-    const file=event.target.files?.[0];
-    if(!file)return;
-    try{
-      B.validateFile(file,{maxBytes:5*1024*1024,types:['image/jpeg','image/png','image/webp']});
-      certImages[certKey]=await blobData(file);
-      updateCertificate();
-    }catch(e){fail(e);}
-    return;
-  }
-  if(event.target.closest('#certificate-form') || event.target.classList.contains('cert-pick')){
-    updateCertificate();
-  }
-});
-
-document.addEventListener('input', event=>{
-  markUserActivity();
-  if(event.target.closest('#certificate-form')){
-    updateCertificate();
-  }
-});
-
-$('#modal').addEventListener('cancel',e=>{e.preventDefault();close();});
-$('#modal').addEventListener('click',e=>{if(e.target===$('#modal'))close();});
-
-window.addEventListener('online', async () => {
-  toast('Koneksi internet kembali aktif. Menyinkronkan data…');
-  resetRenderHashes();
-  navRender();
-  if(B?.configured){
-    try{
-      await B.F.reload(B.authInstance().currentUser).catch(()=>{});
-      await handleSession(B.authInstance().currentUser);
-      publicRender();
-    }catch{}
-  }
-});
-
-window.addEventListener('offline', async () => {
-  toast('Perangkat offline. Masuk ke mode Buku Digital Offline…');
-  resetRenderHashes();
-  navRender();
-  if(me?.uid){
-    const saved = OfflineAuth.all()[me.uid];
-    if(saved){
-      await enterOfflineSession(saved);
+  const button=event.target.closest('[data-action]');if(!button)return;
+  const action=button.dataset.action,id=button.dataset.id;
+  try{
+    if(action==='login')return loginForm();
+    if(action==='register')return registerForm();
+    if(action==='offline-pass')return openOfflinePasswordModal();
+    if(action==='open-receipt-check')return openReceiptCheckModal();
+    if(action==='open-charity')return openCharityModal();
+    if(action==='banner-goto'){
+      bannerIdx=Number(button.dataset.idx||0);
+      renderTopBannerSlider();
       return;
     }
-  }
-  const activeSaved = OfflineAuth.getActiveAccount();
-  if(activeSaved){
-    await enterOfflineSession(activeSaved);
-    return;
-  }
-  publicRender();
-  if(!$('#portal-view').hidden) dashboard();
-});
-
-addEventListener('DOMContentLoaded',async()=>{
-  const privacyLink = $('[data-action="privacy"]');
-if (privacyLink) {
-  privacyLink.textContent = `Ketentuan Layanan · ${author}`;
-}
-  await refreshOfflineBookIndex();
-  publicRender();
-  navRender();
-
-const { default: backend } = await import('./backend.js');
-B = backend;
-  if(!B.configured){
-    $('#hero-title').textContent='Layanan Portal Belum Dikonfigurasi';
-    $('#hero-description').textContent='Isi konfigurasi server pada assets/config.js untuk mengaktifkan data dan pendaftaran.';
-    return;
-  }
-
-  let publicHydrated = false;
-  const applyPublicSnapshot = (rows, key) => {
-    state[key] = rows;
-    if(key === 'cms' && rows.length){
-      const latestCms = rows[0];
-      const gate = latestCms.subscriptionGate || {enabled:false};
-      const charityCfg = latestCms.charityConfig || {};
-      const charity = latestCms.charity || {
-        enabled: charityCfg.enabled !== false,
-        title: charityCfg.title || 'Celengan Amal Haura Institute',
-        description: charityCfg.description || '',
-        totalCollected: Number(charityCfg.totalCollected || 0),
-        totalDistributed: Number(charityCfg.totalDistributed || 0)
-      };
-      state.cms = {...state.cms, ...latestCms, subscriptionGate: gate, charity};
-      const acc = me?.uid ? OfflineAuth.all()[me.uid] : null;
-      if(acc){
-        acc.gate = gate;
-        OfflineAuth.writeAll({...OfflineAuth.all(), [me.uid]: acc});
+    if(action==='logout'){
+      stopPrivate();
+      OfflineAuth.clearActive();
+      if(B?.configured && !isOffline())await B.logout();
+      showLanding();
+      return;
+    }
+    if(action==='refresh-auth'){
+      ready();
+      if(B.F.currentUser)await B.F.currentUser.getIdToken(true);
+      await handleSession(B.F.currentUser);
+      toast('Status diperbarui.');
+      return;
+    }
+    if(action==='dashboard')return dashboard();
+    if(action==='edit-biodata'){
+      if(isOffline())throw new Error('Edit biodata memerlukan koneksi internet.');
+      return openBiodataModal(me.uid);
+    }
+    if(action==='admin-edit-biodata'){adminOnly();return openBiodataModal(id);}
+    if(action==='id-card'){
+      if(isOffline())throw new Error('Cetak ID Card memerlukan koneksi internet.');
+      return openIdCardModal(id||me.uid);
+    }
+    if(action==='download-idcard-pdf'){
+      const node=$('#idcard-preview');
+      if(!node)throw new Error('Pratinjau ID Card tidak ditemukan.');
+      setBuffering(true,'Menyiapkan file PDF ID Card…');
+      try{
+        const {html2canvas,jsPDF}=await import('../vendor/pdf.js');
+        await document.fonts.ready;
+        await Promise.all([...node.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));
+        const cv=await html2canvas(node,{scale:2.5,backgroundColor:'#ffffff',useCORS:true,logging:false});
+        const imgData=cv.toDataURL('image/jpeg',0.95);
+        const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+        const ratio=cv.height/cv.width;
+        const w=240, h=w*ratio;
+        const x=(297-w)/2, y=Math.max(10,(210-h)/2);
+        pdf.addImage(imgData,'JPEG',x,y,w,h);
+        pdf.save(`ID_Card_${(button.dataset.name||'Peserta').replace(/[^a-z0-9_-]/gi,'_')}.pdf`);
+        toast('PDF ID Card berhasil diunduh.');
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(action==='change-password'){
+      ready();
+      modal('Ubah Password',`<form data-form="password">${field('Password Baru','password','password','','required minlength="6" maxlength="64"')}${submit('Simpan Password','green')}</form>`);
+      return;
+    }
+    if(action==='tab'){
+      if(isOffline() && id!=='modules'){
+        toast('Mode offline hanya mendukung menu Buku Digital.');
+        return;
       }
+      tab=id;tabsRender(true);renderTab(true);return;
     }
-    if(!publicHydrated && state.programs.length && state.news.length){
-      publicHydrated = true;
+    if(action==='chat-subtab'){chatSubTab=id;renderMemberChatAndAlkes(true);return;}
+    if(action==='alkes-qty'){
+      const delta=Number(button.dataset.delta||0);
+      alkesCart[id]=Math.max(0,Number(alkesCart[id]||0)+delta);
+      if(tab==='alkes')renderMemberAlkes(true);
+      else renderMemberChatAndAlkes(true);
+      return;
     }
-    schedulePublicRender();
-    checkPublicVerification();
-    if(me && profile && !admin && profile.status==='approved' && !isOffline()){
-      const gate = getAccessCheck();
-      if(gate.blocked && $('#portal-view') && !$('#portal-view').hidden){
-        renderSubscriptionLockScreen(gate);
-      }else if(!gate.blocked && $('#subscription-lock-view') && !$('#subscription-lock-view').hidden){
+    if(action==='baju-qty'){
+      const delta=Number(button.dataset.delta||0);
+      bajuCart[id]=Math.max(0,Number(bajuCart[id]||0)+delta);
+      renderMemberBaju(true);
+      return;
+    }
+    if(action==='enroll'){
+      member();
+      const prog=state.programs.find(p=>p.id===id);
+      if(!prog)throw new Error('Program tidak ditemukan.');
+      if(state.enrollments.some(e=>e.programId===id))throw new Error('Anda sudah terdaftar pada program ini.');
+      openPaidEnrollModal(id);
+      return;
+    }
+    if(action==='pay-installment')return openInstallmentModal(id);
+    if(action==='open-receipt'){
+      const enr=state.enrollments.find(e=>e.id===button.dataset.enr);
+      const pay=enr?.payments?.find(p=>p.id===button.dataset.pay);
+      if(!enr||!pay)throw new Error('Data kuitansi tidak ditemukan.');
+      const u=state.users.find(x=>x.id===enr.userId)||profile;
+      const bill=HauraFinance.billingBreakdown(enr);
+      openReceiptWindow({
+        receiptNumber: pay.receiptNumber,
+        participantName: u?.fullTitleName||u?.name||enr.userId,
+        institution: u?.institution||'',
+        programTitle: enr.programTitle||'Program',
+        label: pay.label||'Pembayaran',
+        method: pay.method||'transfer',
+        amount: pay.amount,
+        remainingBalance: bill.remainingBalance,
+        confirmedAt: pay.confirmedAt || new Date()
+      });
+      return;
+    }
+    if(action==='open-access-receipt'){
+      const ap=state.accessPayments.find(x=>x.id===id);
+      if(!ap)throw new Error('Data kuitansi tidak ditemukan.');
+      const u=state.users.find(x=>x.id===ap.userId)||profile;
+      openReceiptWindow({
+        receiptNumber: ap.receiptNumber,
+        participantName: u?.fullTitleName||u?.name||ap.userId,
+        institution: u?.institution||'',
+        programTitle: ap.packageName||'Paket Akses Portal',
+        label: `Langganan (${ap.durationDays||365} Hari)`,
+        method: 'transfer',
+        amount: ap.amount,
+        remainingBalance: 0,
+        confirmedAt: ap.confirmedAt || new Date()
+      });
+      return;
+    }
+    if(action==='open-chat-receipt'){
+      const cp=state.chatPayments.find(x=>x.id===id);
+      if(!cp)throw new Error('Data kuitansi tidak ditemukan.');
+      const u=state.users.find(x=>x.id===cp.userId)||profile;
+      openReceiptWindow({
+        receiptNumber: cp.receiptNumber,
+        participantName: u?.fullTitleName||u?.name||cp.userId,
+        institution: u?.institution||'',
+        programTitle: 'Langganan Diskusi Klinis SBAR',
+        label: cp.durationLabel||'30 Hari',
+        method: 'transfer',
+        amount: cp.amount,
+        remainingBalance: 0,
+        confirmedAt: cp.confirmedAt || new Date()
+      });
+      return;
+    }
+    if(action==='open-order-receipt'){
+      const ord=state.alkesOrders.find(x=>x.id===id);
+      if(!ord)throw new Error('Data kuitansi tidak ditemukan.');
+      const u=state.users.find(x=>x.id===ord.userId)||profile;
+      openReceiptWindow({
+        receiptNumber: ord.receiptNumber,
+        participantName: u?.fullTitleName||u?.name||ord.userId,
+        institution: u?.institution||'',
+        programTitle: (ord.items||[]).map(i=>`${i.name} (${i.qty}x)`).join(', '),
+        label: 'Pesanan / PO',
+        method: 'transfer',
+        amount: ord.totalAmount,
+        remainingBalance: 0,
+        confirmedAt: ord.confirmedAt || new Date()
+      });
+      return;
+    }
+    if(action==='cash-payment-modal'){adminOnly();return openCashPaymentModal(id);}
+    if(action==='grade-enrollment'){adminOnly();return openGradeModal(id);}
+    if(action==='review-payment'){adminOnly();return openReviewPaymentModal(button.dataset.enr,button.dataset.pay);}
+    if(action==='review-access-pay'){adminOnly();return openReviewAccessPaymentModal(id);}
+    if(action==='review-chat-pay'){adminOnly();return openReviewChatPaymentModal(id);}
+    if(action==='review-alkes-order'){adminOnly();return openReviewAlkesOrderModal(id);}
+    if(action==='edit-alkes'){adminOnly();return openEditAlkesModal(id);}
+    if(action==='review-charity'){adminOnly();return openReviewCharityModal(id);}
+    if(action==='grant-access-days'){
+      adminOnly();
+      const u=state.users.find(x=>x.id===id);
+      const defDays=Number(state.cms.subscriptionGate?.durationDays||365);
+      modal(`Perpanjang Masa Aktif: ${esc(u?.fullTitleName||u?.name||id)}`,`
+        <form data-form="grant-access-days" data-id="${esc(id)}">
+          ${field('Tambah Masa Aktif (Hari)','days','number',String(defDays),'required min="1" max="3650" step="1"')}
+          ${submit('Terapkan Masa Aktif','green')}
+        </form>
+      `);
+      return;
+    }
+    if(action==='delete-banner'){
+      adminOnly();
+      if(!confirm('Hapus slide banner ini dari beranda?'))return;
+      const nextBanners=(state.cms.banners||[]).filter(b=>b.id!==id);
+      await B.saveCMS({banners:nextBanners});
+      state.cms.banners=nextBanners;
+      toast('Slide banner dihapus.');
+      renderCMS();
+      renderTopBannerSlider();
+      return;
+    }
+    if(action==='delete-expense'){
+      adminOnly();
+      if(!confirm('Hapus catatan pengeluaran ini?'))return;
+      await B.remove('expenses',id);
+      toast('Pengeluaran dihapus.');
+      return;
+    }
+    if(action==='archive-program'){
+      adminOnly();
+      if(!confirm('Arsipkan program ini?'))return;
+      await B.archiveProgram(id);
+      toast('Program diarsipkan.');
+      return;
+    }
+    if(action==='archive-alkes'){
+      adminOnly();
+      if(!confirm('Arsipkan / hapus item ini dari katalog?'))return;
+      await B.archiveAlkes(id);
+      toast('Item katalog diarsipkan.');
+      return;
+    }
+    if(action==='delete-news'){
+      adminOnly();
+      if(!confirm('Hapus berita ini?'))return;
+      await B.remove('news',id);
+      toast('Berita dihapus.');
+      return;
+    }
+    if(action==='user-status'){
+      adminOnly();
+      await B.setUserStatus(id,button.dataset.status);
+      toast('Status peserta diperbarui.');
+      return;
+    }
+    if(action==='save-user-batch'){
+      adminOnly();
+      const inp=document.querySelector(`.user-batch-input[data-uid="${CSS.escape(id)}"]`);
+      const batchVal=String(inp?.value||'').trim();
+      await B.setUserBatch(id,batchVal);
+      toast('Angkatan peserta disimpan.');
+      return;
+    }
+    if(action==='edit-ukom-progress'){member();return openUkomProgressModal(id);}
+    if(action==='review-ukom'){adminOnly();return openReviewUkomModal(id);}
+    if(action==='edit-pmk-docs'){member();return openPmkDocsModal(id);}
+    if(action==='review-pmk'){adminOnly();return openReviewPmkModal(id);}
+    if(action==='order-physical-book')return openOrderPhysicalBookModal(id);
+    if(action==='order-physical-book-from-reader'){
+      if(!activeReaderBookId)return;
+      const bId=activeReaderBookId;
+      closeEbookReader();
+      return openOrderPhysicalBookModal(bId);
+    }
+    if(action==='download-ebook-offline'){
+      memberBooksAccess();
+      const book=state.ebooks.find(x=>x.id===id);
+      if(!book || book.kind!=='html' || !book.htmlPath)throw new Error('Buku digital HTML tidak ditemukan.');
+      setBuffering(true,'Mengunduh buku digital untuk akses offline…');
+      try{
+        const html=await B.readHtmlFile(book.htmlPath);
+        await saveOfflineEbookHtml(book, html);
+        toast(`"${book.title}" siap dibaca offline.`);
+        renderMemberModules(true);
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(action==='download-all-ebooks-offline'){
+      memberBooksAccess();
+      const htmlBooks=state.ebooks.filter(x=>x.kind==='html'&&x.htmlPath);
+      if(!htmlBooks.length)throw new Error('Tidak ada buku digital HTML untuk diunduh.');
+      setBuffering(true,`Mengunduh ${htmlBooks.length} buku digital untuk mode offline…`);
+      let okCount=0;
+      try{
+        for(const b of htmlBooks){
+          try{
+            const html=await B.readHtmlFile(b.htmlPath);
+            if(html){await saveOfflineEbookHtml(b, html);okCount++;}
+          }catch{}
+        }
+        toast(`${okCount} dari ${htmlBooks.length} buku digital tersimpan untuk offline.`);
+        renderMemberModules(true);
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(action==='read-ebook'){
+      memberBooksAccess();
+      const book=state.ebooks.find(x=>x.id===id);
+      if(!book||book.kind!=='html'||!book.htmlPath)throw new Error('Buku digital tidak ditemukan.');
+      let html=await getOfflineEbookHtml(book.id);
+      if(!html){
+        if(isOffline())throw new Error('Buku ini belum tersimpan di perangkat untuk mode offline.');
+        setBuffering(true,'Memuat buku digital…');
+        try{
+          html=await B.readHtmlFile(book.htmlPath);
+          if(html)await saveOfflineEbookHtml(book, html);
+        }finally{setBuffering(false);}
+      }
+      openEbookReader({...book,_htmlContent:html});
+      return;
+    }
+    if(action==='close-ebook-reader'){closeEbookReader();return;}
+    if(action==='open-distribute-ebook'){adminOnly();return openDistributeEbookModal(id);}
+    if(action==='open-distribute-selected-ebook'){
+      adminOnly();
+      const selId=$('#quick-dist-book')?.value;
+      if(!selId)throw new Error('Pilih buku digital terlebih dahulu.');
+      return openDistributeEbookModal(selId);
+    }
+    if(action==='dist-select-all-users'){
+      document.querySelectorAll('.dist-user-pick').forEach(c=>c.checked=true);
+      return;
+    }
+    if(action==='dist-unselect-all-users'){
+      document.querySelectorAll('.dist-user-pick').forEach(c=>c.checked=false);
+      return;
+    }
+    if(action==='delete-module'){
+      adminOnly();
+      if(!confirm('Hapus buku digital ini?'))return;
+      await B.remove('ebooks',id);
+      toast('Buku digital dihapus.');
+      renderModuleAdmin();
+      return;
+    }
+ 
+    // --- EVALUASI DIGITAL ACTIONS ---
+    if(action==='start-eval-exam'){
+      member();
+      const evalId=button.dataset.evalId;
+      const ev=(state.evaluations||[]).find(x=>x.id===evalId);
+      if(!ev || ev.active!==true)throw new Error('Evaluasi tidak aktif atau tidak ditemukan.');
+      const existingSub=(state.evaluationSubmissions||[]).find(s=>s.evaluationId===evalId&&s.userId===me.uid&&s.status==='submitted');
+      if(existingSub){
+        openSubmissionRecapModal(existingSub);
+        return;
+      }
+      const durMin=Math.max(1,Number(ev.durationMinutes||30));
+      const now=getTrustedTimeMs();
+      activeEvalSession={
+        evaluation:ev,
+        startedAtMs:now,
+        expiresAtMs:now+durMin*60*1000,
+        answers:{}
+      };
+      renderMemberEvaluations(true);
+      return;
+    }
+    if(action==='cancel-eval-runner'){
+      if(!confirm('Keluar dari tampilan evaluasi? Waktu pengerjaan tetap berjalan jika belum dikumpulkan.'))return;
+      stopEvalCountdown();
+      activeEvalSession=null;
+      renderMemberEvaluations(true);
+      return;
+    }
+    if(action==='view-eval-recap'){
+      let sub=null;
+      if(button.dataset.subId){
+        sub=(state.evaluationSubmissions||[]).find(s=>s.id===button.dataset.subId);
+      }else if(button.dataset.evalId){
+        sub=(state.evaluationSubmissions||[]).find(s=>s.evaluationId===button.dataset.evalId&&s.userId===me.uid&&s.status==='submitted');
+      }
+      if(!sub)throw new Error('Rekap jawaban tidak ditemukan.');
+      openSubmissionRecapModal(sub);
+      return;
+    }
+    if(action==='eval-add-q'){
+      adminOnly();
+      const meta=readBuilderFormIntoState();
+      builderQuestions.push(defaultQuestionItem(builderQuestions.length+1));
+      renderEvaluationsAdmin(meta);
+      return;
+    }
+    if(action==='eval-remove-q'){
+      adminOnly();
+      const idx=Number(button.dataset.idx);
+      const meta=readBuilderFormIntoState();
+      if(builderQuestions.length>1 && idx>=0 && idx<builderQuestions.length){
+        builderQuestions.splice(idx,1);
+      }
+      renderEvaluationsAdmin(meta);
+      return;
+    }
+    if(action==='eval-reset-form'){
+      adminOnly();
+      builderQuestions=[defaultQuestionItem(1)];
+      renderEvaluationsAdmin(null);
+      return;
+    }
+    if(action==='eval-edit-item'){
+      adminOnly();
+      const ev=(state.evaluations||[]).find(x=>x.id===id);
+      if(!ev)throw new Error('Data evaluasi tidak ditemukan.');
+      builderQuestions=(Array.isArray(ev.questions)&&ev.questions.length)
+        ? ev.questions.map(q=>({
+            id:q.id||('q_'+uid().slice(0,8)),
+            text:q.text||'',
+            options:Array.isArray(q.options)&&q.options.length>=2?[...q.options]:['','','',''],
+            answerIndex:Number(q.answerIndex||0),
+            explanation:q.explanation||''
+          }))
+        : [defaultQuestionItem(1)];
+      renderEvaluationsAdmin({
+        editId:ev.id,
+        title:ev.title||'',
+        programId:ev.programId||'',
+        targetBatch:ev.targetBatch||'ALL',
+        durationMinutes:Number(ev.durationMinutes||30),
+        description:ev.description||'',
+        active:ev.active!==false
+      });
+      window.scrollTo({top:0,behavior:'smooth'});
+      return;
+    }
+    if(action==='eval-toggle-active'){
+      adminOnly();
+      const ev=(state.evaluations||[]).find(x=>x.id===id);
+      if(!ev)throw new Error('Data evaluasi tidak ditemukan.');
+      await B.setEvaluationActive(id, ev.active!==true);
+      toast(ev.active?'Evaluasi dinonaktifkan.':'Evaluasi diaktifkan untuk peserta.');
+      return;
+    }
+    if(action==='eval-delete-item'){
+      adminOnly();
+      if(!confirm('Hapus paket evaluasi digital ini?'))return;
+      await B.deleteEvaluation(id);
+      toast('Evaluasi dihapus.');
+      return;
+    }
+    if(action==='eval-reset-sub'){
+      adminOnly();
+      if(!confirm('Reset hasil ujian peserta ini agar dapat mengerjakan ulang?'))return;
+      await B.resetEvaluationSubmission(button.dataset.evalId, button.dataset.userId);
+      toast('Hasil evaluasi peserta direset.');
+      return;
+    }
+ 
+    // --- CERTIFICATE ACTIONS ---
+    if(action==='remove-partner-logo'){
+      adminOnly();
+      certImages.partner='';
+      await B.saveCertConfig({partnerLogoPath:''});
+      state.cms.certConfig.partnerLogoPath='';
+      toast('Logo mitra dihapus.');
+      renderCertificateEditor();
+      return;
+    }
+    if(action==='fetch-next-serial'){
+      adminOnly();
+      const pId=$('#certificate-form [name="programSelectId"]')?.value||'';
+      const serInp=$('#certificate-form [name="serial"]');
+      if(serInp)serInp.value=nextAutoSerial(0,pId);
+      updateCertificate();
+      toast('Nomor seri disinkronkan.');
+      return;
+    }
+    if(action==='cert-select-all'){
+      document.querySelectorAll('.cert-pick').forEach(c=>c.checked=true);
+      updateCertSelectionBadge();
+      updateCertificate();
+      return;
+    }
+    if(action==='cert-unselect-all'){
+      document.querySelectorAll('.cert-pick').forEach(c=>c.checked=false);
+      updateCertSelectionBadge();
+      updateCertificate();
+      return;
+    }
+    if(action==='direct-download-selected-certs'){
+      adminOnly();
+      const picks=[...document.querySelectorAll('.cert-pick:checked')].map(x=>x.value);
+      if(!picks.length)throw new Error('Centang minimal satu peserta terlebih dahulu.');
+      const c=certificateData();
+      const cfg=state.cms?.certConfig||{};
+      const includeBack=isBackPageEnabled(c);
+      const {jsPDF}=await import('../vendor/pdf.js');
+      const totalChunks=Math.ceil(picks.length/CERT_PDF_CHUNK_SIZE);
+ 
+      for(let chunkIdx=0;chunkIdx<totalChunks;chunkIdx++){
+        const slice=picks.slice(chunkIdx*CERT_PDF_CHUNK_SIZE,(chunkIdx+1)*CERT_PDF_CHUNK_SIZE);
+        setBuffering(true,`Mencetak PDF Sertifikat (${chunkIdx+1}/${totalChunks}) · ${slice.length} peserta…`);
+        try{
+          let pdf=null;
+          for(let i=0;i<slice.length;i++){
+            const enr=state.enrollments.find(e=>e.id===slice[i]);
+            if(!enr)continue;
+            const serial=nextAutoSerial(chunkIdx*CERT_PDF_CHUNK_SIZE+i, enr.programId||c.programSelectId||'');
+            const backOverride=includeBack?{
+              enabled:true,
+              title:c.backTitle||cfg.backTitle||'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN',
+              content:(c.backContent&&String(c.backContent).trim()) ? c.backContent : resolveProgramCompetenciesText(enr.programId||c.programSelectId||'')
+            }:{enabled:false};
+            updateCertificate(enr,serial,backOverride);
+            const frontCanvas=await captureCertificate();
+            const backCanvas=includeBack?await captureCertificateBack():null;
+            if(!pdf){
+              pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+              pdf.addImage(frontCanvas,'JPEG',0,0,297,210);
+            }else{
+              pdf.addPage('a4','landscape');
+              pdf.addImage(frontCanvas,'JPEG',0,0,297,210);
+            }
+            if(backCanvas){
+              pdf.addPage('a4','landscape');
+              pdf.addImage(backCanvas,'JPEG',0,0,297,210);
+            }
+          }
+          if(pdf){
+            const suffix=totalChunks>1?`_Bagian_${chunkIdx+1}_dari_${totalChunks}`:'';
+            pdf.save(`Sertifikat_Terpilih${suffix}_${slice.length}_Peserta.pdf`);
+          }
+        }finally{setBuffering(false);}
+      }
+      updateCertificate();
+      toast(`Selesai mengunduh ${picks.length} sertifikat PDF.`);
+      return;
+    }
+    if(action==='issued-select-all'){
+      document.querySelectorAll('.issued-pick').forEach(c=>c.checked=true);
+      return;
+    }
+    if(action==='admin-print-one-cert'){
+      adminOnly();
+      const cert=state.certificates.find(x=>x.id===id);
+      if(!cert)throw new Error('Sertifikat tidak ditemukan.');
+      const u=state.users.find(x=>x.id===cert.userId);
+      const enr=state.enrollments.find(e=>e.id===cert.enrollmentId)||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,score:cert.score,predicate:cert.predicate};
+      const cfg=state.cms?.certConfig||{};
+      const includeBack=Boolean(cert.backEnabled||cert.backImagePath||cert.backContent);
+      setBuffering(true,'Menyiapkan PDF sertifikat…');
+      try{
+        updateCertificate(enr, cert.serial, includeBack?{
+          enabled:true,
+          title:cert.backTitle||cfg.backTitle||'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN',
+          content:cert.backContent||resolveProgramCompetenciesText(cert.programId||'')
+        }:{enabled:false});
+        const frontCanvas=await captureCertificate();
+        const backCanvas=includeBack?await captureCertificateBack():null;
+        await pdfDownload(frontCanvas,`Sertifikat_${u?.fullTitleName||u?.name||cert.serial}`,backCanvas);
+        updateCertificate();
+        toast('PDF sertifikat berhasil diunduh.');
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(action==='print-issued-selected'){
+      adminOnly();
+      const picks=[...document.querySelectorAll('.issued-pick:checked')].map(x=>x.value);
+      if(!picks.length)throw new Error('Centang minimal satu sertifikat yang sudah terbit.');
+      const cfg=state.cms?.certConfig||{};
+      const {jsPDF}=await import('../vendor/pdf.js');
+      const totalChunks=Math.ceil(picks.length/CERT_PDF_CHUNK_SIZE);
+ 
+      for(let chunkIdx=0;chunkIdx<totalChunks;chunkIdx++){
+        const slice=picks.slice(chunkIdx*CERT_PDF_CHUNK_SIZE,(chunkIdx+1)*CERT_PDF_CHUNK_SIZE);
+        setBuffering(true,`Mencetak PDF Sertifikat Terbit (${chunkIdx+1}/${totalChunks}) · ${slice.length} lembar…`);
+        try{
+          let pdf=null;
+          for(const cid of slice){
+            const cert=state.certificates.find(x=>x.id===cid);
+            if(!cert)continue;
+            const enr=state.enrollments.find(e=>e.id===cert.enrollmentId)||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,score:cert.score,predicate:cert.predicate};
+            const includeBack=Boolean(cert.backEnabled||cert.backImagePath||cert.backContent);
+            updateCertificate(enr, cert.serial, includeBack?{
+              enabled:true,
+              title:cert.backTitle||cfg.backTitle||'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN',
+              content:cert.backContent||resolveProgramCompetenciesText(cert.programId||'')
+            }:{enabled:false});
+            const frontCanvas=await captureCertificate();
+            const backCanvas=includeBack?await captureCertificateBack():null;
+            if(!pdf){
+              pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+              pdf.addImage(frontCanvas,'JPEG',0,0,297,210);
+            }else{
+              pdf.addPage('a4','landscape');
+              pdf.addImage(frontCanvas,'JPEG',0,0,297,210);
+            }
+            if(backCanvas){
+              pdf.addPage('a4','landscape');
+              pdf.addImage(backCanvas,'JPEG',0,0,297,210);
+            }
+          }
+          if(pdf){
+            const suffix=totalChunks>1?`_Bagian_${chunkIdx+1}_dari_${totalChunks}`:'';
+            pdf.save(`Sertifikat_Terbit${suffix}_${slice.length}_Lembar.pdf`);
+          }
+        }finally{setBuffering(false);}
+      }
+      updateCertificate();
+      toast(`Selesai mencetak ${picks.length} sertifikat terbit.`);
+      return;
+    }
+    if(action==='preview-pdf'){
+      const c=certificateData();
+      const includeBack=isBackPageEnabled(c);
+      setBuffering(true,'Membuat preview PDF sertifikat…');
+      try{
+        const frontCanvas=await captureCertificate();
+        const backCanvas=includeBack?await captureCertificateBack():null;
+        await pdfDownload(frontCanvas,'Preview_Sertifikat_Haura_Institute',backCanvas);
+        toast('Preview PDF sertifikat berhasil diunduh.');
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(action==='download-cert'){
+      const cert=state.certificates.find(x=>x.id===id);
+      if(!cert||cert.locked)throw new Error('Sertifikat belum tersedia.');
+      const enr=state.enrollments.find(e=>e.id===cert.enrollmentId)||{userId:cert.userId,programId:cert.programId,programTitle:cert.title,score:cert.score,predicate:cert.predicate};
+      const cfg=state.cms?.certConfig||{};
+      const includeBack=Boolean(cert.backEnabled||cert.backImagePath||cert.backContent);
+      setBuffering(true,'Mengunduh PDF sertifikat resmi…');
+      try{
+        updateCertificate(enr, cert.serial, includeBack?{
+          enabled:true,
+          title:cert.backTitle||cfg.backTitle||'DAFTAR KOMPETENSI LULUSAN & MATERI PELATIHAN',
+          content:cert.backContent||resolveProgramCompetenciesText(cert.programId||'')
+        }:{enabled:false});
+        const frontCanvas=await captureCertificate();
+        const backCanvas=includeBack?await captureCertificateBack():null;
+        await pdfDownload(frontCanvas,`Sertifikat_${profile?.fullTitleName||profile?.name||cert.serial}`,backCanvas);
+        updateCertificate();
+        toast('PDF sertifikat berhasil diunduh.');
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(action==='verify-cert-preview'){
+      const serial=button.dataset.serial;
+      const idx=state.cms?.certIndex||{};
+      const rec=idx[serial]||Object.values(idx).find(x=>String(x.serial||'').toLowerCase()===String(serial||'').toLowerCase());
+      const cObj=state.certificates.find(x=>x.serial===serial);
+      const uObj=cObj?state.users.find(x=>x.id===cObj.userId):null;
+      const info=rec||{
+        serial,
+        name:uObj?.fullTitleName||uObj?.name||profile?.fullTitleName||profile?.name||'Peserta',
+        institution:uObj?.institution||profile?.institution||'-',
+        course:cObj?.title||'Program Pelatihan',
+        predicate:cObj?.predicate||'Memuaskan',
+        issuedDate:date(cObj?.createdAt),
+        imagePath:cObj?.imagePath||'',
+        backImagePath:cObj?.backImagePath||'',
+        backContent:cObj?.backContent||''
+      };
+      modal('Hasil Verifikasi Orisinalitas Sertifikat',`
+        <div style="background:#ecfdf5;border:2px solid #059669;border-radius:12px;padding:16px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+            <span style="background:#059669;color:#fff;font-weight:800;padding:4px 10px;border-radius:999px;font-size:12px">✓ TERVERIFIKASI ASLI</span>
+            <b style="color:#065f46">HAURA INSTITUTE</b>
+          </div>
+          <p style="margin:0 0 10px;font-size:13.5px;color:#064e3b">Sertifikat dengan nomor <b>${esc(info.serial)}</b> sah dan terdaftar resmi di Haura Institute.</p>
+          <p style="margin:4px 0;font-size:13px"><b>Nama:</b> ${esc(info.name)}<br><b>Instansi:</b> ${esc(info.institution)}<br><b>Program:</b> ${esc(info.course)}<br><b>Predikat:</b> ${esc(info.predicate)}</p>
+          <p style="margin:8px 0 0;font-size:12px;color:#475569;word-break:break-all">Tautan Publik: <code>${esc(certVerifyURL(serial))}</code></p>
+        </div>
+      `);
+      return;
+    }
+    if(action==='chat-user'){
+      targetChat=id;renderChatUsers(true);
+      const u=state.users.find(x=>x.id===id);
+      createRoom(id,u?.fullTitleName||u?.name||'Peserta');
+    }
+  }catch(e){fail(e);}
+});
+ 
+document.addEventListener('submit',async event=>{
+  markUserActivity();
+  const form=event.target.closest('[data-form]');if(!form)return;
+  event.preventDefault();
+  const kind=form.dataset.form,fd=new FormData(form);
+  const submitBtn=event.submitter||form.querySelector('button[type="submit"]');
+  if(submitBtn)submitBtn.disabled=true;
+ 
+  try{
+    if(kind==='offline-login'){
+      const emailVal=String(fd.get('email')||'').trim();
+      const passVal=String(fd.get('offlinePassword')||'');
+      const acc=await OfflineAuth.verifyLogin(emailVal, passVal);
+      close();
+      await enterOfflineSession(acc);
+      toast('Masuk Mode Offline berhasil. Buku Digital siap dibaca.');
+      return;
+    }
+    if(kind==='set-offline-password'){
+      member();
+      const p1=String(fd.get('newOfflinePass')||'');
+      const p2=String(fd.get('confirmOfflinePass')||'');
+      if(p1!==p2)throw new Error('Konfirmasi Password Offline tidak cocok.');
+      await OfflineAuth.setOfflinePassword(me.uid, p1);
+      close();
+      toast('Password Offline berhasil disimpan untuk perangkat ini.');
+      return;
+    }
+    if(kind==='verify-receipt-form'){
+      ready();
+      const code=String(fd.get('receiptNumber')||'').trim();
+      if(!code)throw new Error('Masukkan nomor seri kuitansi.');
+      const res=await B.verifyReceipt(code);
+      if(!res?.valid || !res.receipt)throw new Error('Nomor seri kuitansi tidak ditemukan atau belum sah.');
+      showReceiptVerificationResult(res.receipt);
+      return;
+    }
+    if(kind==='submit-charity'){
+      ready();
+      const donorName=String(fd.get('donorName')||'Hamba Allah').trim()||'Hamba Allah';
+      const amount=Number(fd.get('amount')||0);
+      const note=String(fd.get('note')||'').trim();
+      const proof=fd.get('proof');
+      if(!amount || amount<1000)throw new Error('Nominal amal minimal Rp 1.000.');
+      B.checkFile(proof,['image/jpeg','image/png','image/webp'],5);
+      setBuffering(true,'Mengirim konfirmasi celengan amal…');
+      try{
+        await B.submitCharityDonation({
+          userId: me?.uid || 'guest',
+          donorName,
+          amount,
+          note,
+          proofFile: proof
+        });
+        close();
+        toast('Terima kasih! Konfirmasi celengan amal terkirim dan menunggu verifikasi.');
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(kind==='save-charity-settings'){
+      adminOnly();
+      const enabled=Boolean(fd.get('charityEnabled'));
+      const title=String(fd.get('charityTitle')||'Celengan Amal Haura Institute').trim();
+      const description=String(fd.get('charityDesc')||'').trim();
+      const nextCharity={...(state.cms.charity||{}), enabled, title, description};
+      await B.saveCMS({charity:nextCharity});
+      state.cms.charity=nextCharity;
+      toast('Pengaturan celengan amal disimpan.');
+      renderCMS();
+      renderPublicCharity();
+      return;
+    }
+    if(kind==='distribute-charity'){
+      adminOnly();
+      const amount=Number(fd.get('amount')||0);
+      const target=String(fd.get('target')||'').trim();
+      const note=String(fd.get('note')||'').trim();
+      const recap=HauraFinance.calculateCharityRecap(state.donations, state.cms.charity);
+      if(amount<=0)throw new Error('Nominal penyaluran tidak valid.');
+      if(amount>recap.balance)throw new Error(`Saldo celengan amal tidak mencukupi (tersedia ${money(recap.balance)}).`);
+      await B.recordCharityDistribution({amount, distributionTarget:target, note, recordedBy:me.uid});
+      toast('Penyaluran dana sosial berhasil dicatat.');
+      renderCMS();
+      renderPublicCharity();
+      return;
+    }
+    if(kind==='verify-charity'){
+      adminOnly();
+      const decision=event.submitter?.value;
+      await B.verifyCharityDonation(form.dataset.id, decision==='confirm', me.uid);
+      close();
+      toast(decision==='confirm'?'Donasi celengan amal dikonfirmasi.':'Donasi ditolak.');
+      renderCMS();
+      renderPublicCharity();
+      return;
+    }
+    if(kind==='add-banner'){
+      adminOnly();
+      const title=String(fd.get('title')||'').trim();
+      const caption=String(fd.get('caption')||'').trim();
+      const f=fd.get('bannerFile');
+      B.checkFile(f,['image/jpeg','image/png','image/webp'],5);
+      setBuffering(true,'Mengunggah gambar banner…');
+      try{
+        const path=await B.uploadFile('banners', f);
+        const nextBanners=[...(state.cms.banners||[]), {id:uid(), title, caption, imagePath:path, createdAt:Date.now()}];
+        await B.saveCMS({banners:nextBanners});
+        state.cms.banners=nextBanners;
+        toast('Slide banner ditambahkan.');
+        renderCMS();
+        renderTopBannerSlider();
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(kind==='save-subscription-gate'){
+      adminOnly();
+      const gate={
+        enabled: Boolean(fd.get('gateEnabled')),
+        packageName: String(fd.get('packageName')||'Akses Portal & Modul 1 Tahun').trim(),
+        price: Number(fd.get('gatePrice')||0),
+        durationDays: Math.max(1, Number(fd.get('durationDays')||365))
+      };
+      await B.saveCMS({subscriptionGate:gate});
+      state.cms.subscriptionGate=gate;
+      toast('Pengaturan paket langganan akses disimpan.');
+      renderFinanceAdmin(true);
+      return;
+    }
+    if(kind==='grant-access-days'){
+      adminOnly();
+      const days=Math.max(1, Number(fd.get('days')||365));
+      await B.grantUserAccessDays(form.dataset.id, days);
+      close();
+      toast(`Masa aktif peserta ditambah ${days} hari.`);
+      return;
+    }
+    if(kind==='subscribe-access'){
+      ready();
+      if(!me||!profile)throw new Error('Silakan masuk terlebih dahulu.');
+      const proof=fd.get('proof');
+      B.checkFile(proof,['image/jpeg','image/png','image/webp'],5);
+      const gate=getEffectiveGate();
+      setBuffering(true,'Mengirim bukti pembayaran paket akses…');
+      try{
+        await B.submitAccessPayment({
+          userId:me.uid,
+          packageName:gate.packageName||'Akses Portal',
+          amount:Number(gate.price||50000),
+          durationDays:Number(gate.durationDays||365),
+          proofFile:proof
+        });
+        toast('Bukti pembayaran paket akses terkirim. Menunggu verifikasi admin.');
+        renderSubscriptionLockScreen(getAccessCheck());
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(kind==='verify-access-pay'){
+      adminOnly();
+      const decision=event.submitter?.value;
+      const note=String(fd.get('note')||'').trim();
+      await B.verifyAccessPayment(form.dataset.id, decision==='confirm', note, me.uid);
+      close();
+      toast(decision==='confirm'?'Paket akses diaktifkan & kuitansi diterbitkan.':'Pembayaran paket akses ditolak.');
+      return;
+    }
+    if(kind==='password'){
+      ready();
+      const p=String(fd.get('password')||'');
+      if(p.length<6)throw new Error('Password minimal 6 karakter.');
+      await B.F.updatePassword(B.F.currentUser,p);
+      close();toast('Password diperbarui.');
+      return;
+    }
+    if(kind==='save-biodata'){
+      ready();
+      const targetUid=form.dataset.uid||me.uid;
+      if(targetUid!==me.uid && !admin)throw new Error('Tidak memiliki izin.');
+      const photo=fd.get('photo');
+      let photoPath=null;
+      if(photo && photo.size>0){
+        B.checkFile(photo,['image/jpeg','image/png','image/webp'],5);
+        setBuffering(true,'Mengunggah pas foto resmi…');
+        try{photoPath=await B.uploadFile('avatars',photo);}finally{setBuffering(false);}
+      }
+      const bioData={
+        name:String(fd.get('name')||'').trim(),
+        fullTitleName:String(fd.get('fullTitleName')||'').trim(),
+        nik:String(fd.get('nik')||'').trim(),
+        strNumber:String(fd.get('strNumber')||'').trim(),
+        niraNumber:String(fd.get('niraNumber')||'').trim(),
+        birthPlace:String(fd.get('birthPlace')||'').trim(),
+        birthDate:String(fd.get('birthDate')||'').trim(),
+        gender:String(fd.get('gender')||'').trim(),
+        phone:String(fd.get('phone')||'').trim(),
+        institution:String(fd.get('institution')||'').trim(),
+        education:String(fd.get('education')||'').trim(),
+        address:String(fd.get('address')||'').trim()
+      };
+      if(admin && fd.get('batch')!==null)bioData.batch=String(fd.get('batch')||'').trim();
+      if(photoPath)bioData.photoPath=photoPath;
+      await B.saveBiodata(targetUid,bioData);
+      if(targetUid===me.uid){
+        profile={...(profile||{}),...bioData};
+        navRender();
         dashboard();
       }
+      close();toast('Biodata lengkap berhasil disimpan.');
+      return;
     }
-  };
-
-  if(!isOffline()){
-    B.watch('cms',[],rows=>applyPublicSnapshot(rows,'cms'),fail);
-    B.watch('programs',[B.F.where('archived','==',false)],rows=>applyPublicSnapshot(rows,'programs'),fail);
-    B.watch('news',[B.F.where('archived','==',false)],rows=>applyPublicSnapshot(rows,'news'),fail);
-    B.watch('donations',[],rows=>applyPublicSnapshot(rows,'donations'),fail);
-    B.watch('alkes',[],rows=>{state.alkes=rows.filter(r=>r.archived!==true);scheduleRefreshSection();},fail);
-  }
-
-  B.F.onAuthStateChanged(B.authInstance(),async user=>{
-    await handleSession(user);
-    await checkPublicVerification();
-  });
-
-  if(isOffline() && !me){
-    const activeSaved = OfflineAuth.getActiveAccount();
-    if(activeSaved){
-      await enterOfflineSession(activeSaved);
+    if(kind==='paid-enroll'){
+      member();
+      const prog=state.programs.find(p=>p.id===form.dataset.id);
+      if(!prog)throw new Error('Program tidak ditemukan.');
+      const fee=HauraFinance.programFee(prog), minDp=HauraFinance.programMinDp(prog);
+      const amount=Number(fd.get('amount')||0), proof=fd.get('proof');
+      if(amount<minDp||amount>fee)throw new Error(`Nominal harus antara ${money(minDp)} dan ${money(fee)}.`);
+      B.checkFile(proof,['image/jpeg','image/png','image/webp'],5);
+      setBuffering(true,'Mengirim pendaftaran & bukti pembayaran…');
+      try{
+        await B.submitPaidEnrollment({userId:me.uid,program:prog,amount,proofFile:proof});
+        close();toast('Pendaftaran terkirim! Menunggu verifikasi pembayaran oleh admin.');
+        renderTab(true);
+      }finally{setBuffering(false);}
+      return;
     }
-  }
-});
+    if(kind==='submit-installment'){
+      member();
+      const enr=state.enrollments.find(e=>e.id===form.dataset.id);
+      if(!enr)throw new Error('Data pendaftaran tidak ditemukan.');
+      const sisa=HauraFinance.remainingBalance(enr);
+      const amount=Number(fd.get('amount')||0), proof=fd.get('proof');
+      if(amount<1000||amount>sisa)throw new Error(`Nominal harus antara Rp 1.000 dan ${money(sisa)}.`);
+      B.checkFile(proof,['image/jpeg','image/png','image/webp'],5);
+      setBuffering(true,'Mengirim bukti pelunasan…');
+      try{
+        await B.submitInstallment(enr.id,{amount,proofFile:proof});
+        close();toast('Bukti pelunasan terkirim. Menunggu verifikasi admin.');
+        renderTab(true);
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(kind==='submit-cash-payment'){
+      adminOnly();
+      const amount=Number(fd.get('amount')||0);
+      const note=String(fd.get('note')||'Diterima tunai langsung').trim();
+      await B.recordCashPayment(form.dataset.id, amount, note, me.uid);
+      close();toast('Pembayaran tunai dikonfirmasi & kuitansi diterbitkan.');
+      return;
+    }
+    if(kind==='verify-payment'){
+      adminOnly();
+      const decision=event.submitter?.value;
+      const note=String(fd.get('note')||'').trim();
+      await B.verifyEnrollmentPayment(form.dataset.enr,form.dataset.pay,decision==='confirm',note,me.uid);
+      close();toast(decision==='confirm'?'Pembayaran dikonfirmasi & kuitansi diterbitkan.':'Pembayaran ditolak.');
+      return;
+    }
+    if(kind==='save-grade'){
+      adminOnly();
+      const score=Number(fd.get('score'));
+      if(Number.isNaN(score)||score<0||score>100)throw new Error('Nilai harus antara 0 sampai 100.');
+      const predicate=computeAutoPredicate(score);
+      const evaluationNote=String(fd.get('evaluationNote')||'').trim();
+      await B.saveEnrollmentGrade(form.dataset.id,{score,predicate,evaluationNote});
+      close();toast(`Nilai evaluasi (${score} · ${predicate}) disimpan.`);
+      return;
+    }
+    if(kind==='subscribe-chat'){
+      member();
+      const proof=fd.get('proof');
+      B.checkFile(proof,['image/jpeg','image/png','image/webp'],5);
+      setBuffering(true,'Mengirim bukti pembayaran diskusi…');
+      try{
+        await B.submitChatSubscription({userId:me.uid,amount:Number(state.cms.chatFee||50000),durationLabel:state.cms.chatDurationLabel||'30 Hari',proofFile:proof});
+        toast('Bukti pembayaran diskusi terkirim.');renderMemberChatAndAlkes(true);
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(kind==='verify-chat-pay'){
+      adminOnly();
+      const decision=event.submitter?.value;
+      await B.verifyChatPayment(form.dataset.id,decision==='confirm',String(fd.get('note')||'').trim(),me.uid);
+      close();toast(decision==='confirm'?'Langganan diskusi aktif & kuitansi diterbitkan.':'Langganan ditolak.');
+      return;
+    }
+    if(kind==='finance-settings'){
+      adminOnly();
+      const qrisFile=fd.get('qrisFile');
+      let qrisPath=state.cms.qrisPath||'';
+      if(qrisFile && qrisFile.size>0){
+        B.checkFile(qrisFile,['image/jpeg','image/png','image/webp'],5);
+        setBuffering(true,'Mengunggah gambar QRIS…');
+        try{qrisPath=await B.uploadFile('qris',qrisFile);}finally{setBuffering(false);}
+      }
+      const chatFee=Math.max(0,Number(fd.get('chatFee')||0));
+      const chatDurationLabel=String(fd.get('chatDurationLabel')||'30 Hari').trim();
+      const paymentInfo=String(fd.get('paymentInfo')||'').trim();
+      await B.saveCMS({qrisPath,paymentInfo,chatFee,chatDurationLabel});
+      state.cms={...state.cms,qrisPath,paymentInfo,chatFee,chatDurationLabel};
+      toast('Pengaturan pembayaran & QRIS disimpan.');
+      renderFinanceAdmin(true);
+      return;
+    }
+    if(kind==='add-expense'){
+      adminOnly();
+      const title=String(fd.get('title')||'').trim();
+      const amount=Number(fd.get('amount')||0);
+      const programId=String(fd.get('programId')||'').trim();
+      const prog=state.programs.find(p=>p.id===programId);
+      const note=String(fd.get('note')||'').trim();
+      if(!title||amount<1000)throw new Error('Isi uraian dan nominal pengeluaran minimal Rp 1.000.');
+      await B.addExpense({title,amount,programId,programTitle:prog?.title||'',note,createdBy:me.uid});
+      form.reset();toast('Pengeluaran dicatat.');
+      return;
+    }
+    if(kind==='add-alkes'){
+      adminOnly();
+      const name=String(fd.get('name')||'').trim();
+      const unit=String(fd.get('unit')||'Set').trim();
+      const price=Number(fd.get('price')||0);
+      const description=String(fd.get('description')||'').trim();
+      const imgFile=fd.get('alkesImg');
+      let imagePath='';
+      if(imgFile && imgFile.size>0){
+        B.checkFile(imgFile,['image/jpeg','image/png','image/webp'],5);
+        setBuffering(true,'Mengunggah foto alkes…');
+        try{imagePath=await B.uploadFile('alkes',imgFile);}finally{setBuffering(false);}
+      }
+      await B.addAlkes({name,unit,price,description,imagePath,kind:'alkes'});
+      form.reset();toast('Item Alkes / BMHP ditambahkan ke katalog.');
+      return;
+    }
+    if(kind==='update-alkes'){
+      adminOnly();
+      const alkesId=form.dataset.id;
+      const name=String(fd.get('name')||'').trim();
+      const unit=String(fd.get('unit')||'Set').trim();
+      const price=Number(fd.get('price')||0);
+      const description=String(fd.get('description')||'').trim();
+      const imgFile=fd.get('alkesImg');
+      let imagePath=null;
+      if(imgFile && imgFile.size>0){
+        B.checkFile(imgFile,['image/jpeg','image/png','image/webp'],5);
+        setBuffering(true,'Mengunggah foto baru…');
+        try{imagePath=await B.uploadFile('alkes',imgFile);}finally{setBuffering(false);}
+      }
+      await B.updateAlkes(alkesId,{name,unit,price,description,...(imagePath?{imagePath}:{})});
+      close();toast('Item katalog berhasil diperbarui.');
+      return;
+    }
+    if(kind==='add-baju'){
+      adminOnly();
+      const rawName=String(fd.get('name')||'').trim();
+      const price=Number(fd.get('price')||0);
+      const sizes=String(fd.get('sizes')||'S, M, L, XL, XXL').trim();
+      const estimate=String(fd.get('estimate')||'10 - 14 Hari Kerja').trim();
+      const description=String(fd.get('description')||'').trim();
+      const imgFile=fd.get('bajuImg');
+      let imagePath='';
+      if(imgFile && imgFile.size>0){
+        B.checkFile(imgFile,['image/jpeg','image/png','image/webp'],5);
+        setBuffering(true,'Mengunggah foto baju kesehatan…');
+        try{imagePath=await B.uploadFile('alkes',imgFile);}finally{setBuffering(false);}
+      }
+      await B.addAlkes({name:'[PO Baju] '+rawName,unit:'Set/Pcs',price,description,imagePath,kind:'baju',sizes,estimate});
+      form.reset();toast('Katalog PO Baju Kesehatan ditambahkan.');
+      return;
+    }
+    if(kind==='order-baju'){
+      member();
+      const bajuList=state.alkes.filter(a=>a.kind==='baju');
+      const items=[];
+      let total=0;
+      for(const item of bajuList){
+        const q=Number(bajuCart[item.id]||0);
+        if(q>0){items.push({alkesId:item.id,name:item.name,price:Number(item.price),qty:q});total+=Number(item.price)*q;}
+      }
+      if(!items.length||total<=0)throw new Error('Pilih minimal 1 baju kesehatan terlebih dahulu.');
+      const sizeDetail=String(fd.get('sizeDetail')||'').trim();
+      const emb=String(fd.get('embroideryName')||'').trim();
+      const ship=String(fd.get('shippingNote')||'').trim();
+      const fullShip=`${ship} | Ukuran/Warna: ${sizeDetail}${emb?' | Bordir: '+emb:''}`;
+      const proof=fd.get('proof');
+      B.checkFile(proof,['image/jpeg','image/png','image/webp'],5);
+      setBuffering(true,'Mengirim pesanan PO Baju Kesehatan…');
+      try{
+        await B.submitAlkesOrder({userId:me.uid,items,totalAmount:total,shippingNote:fullShip,proofFile:proof});
+        bajuCart={};
+        toast('Pesanan PO Baju Kesehatan terkirim.');
+        renderMemberBaju(true);
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(kind==='order-alkes'){
+      member();
+      const alkesList=state.alkes.filter(a=>!a.kind||a.kind==='alkes');
+      const items=[];
+      let total=0;
+      for(const item of alkesList){
+        const q=Number(alkesCart[item.id]||0);
+        if(q>0){items.push({alkesId:item.id,name:item.name,unit:item.unit,price:Number(item.price),qty:q});total+=Number(item.price)*q;}
+      }
+      if(!items.length||total<=0)throw new Error('Pilih minimal 1 item alkes terlebih dahulu.');
+      const proof=fd.get('proof');
+      B.checkFile(proof,['image/jpeg','image/png','image/webp'],5);
+      setBuffering(true,'Mengirim pesanan alkes…');
+      try{
+        await B.submitAlkesOrder({userId:me.uid,items,totalAmount:total,shippingNote:String(fd.get('shippingNote')||'').trim(),proofFile:proof});
+        alkesCart={};
+        toast('Pesanan alkes terkirim.');
+        if(tab==='alkes')renderMemberAlkes(true);
+        else renderMemberChatAndAlkes(true);
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(kind==='order-physical-book'){
+      member();
+      const alkesId=form.dataset.alkes;
+      const item=state.alkes.find(a=>a.id===alkesId);
+      if(!item)throw new Error('Produk buku fisik tidak ditemukan.');
+      const qty=Math.max(1,Number(fd.get('qty')||1));
+      const total=Number(item.price)*qty;
+      const proof=fd.get('proof');
+      B.checkFile(proof,['image/jpeg','image/png','image/webp'],5);
+      setBuffering(true,'Mengirim pesanan buku fisik…');
+      try{
+        await B.submitAlkesOrder({userId:me.uid,items:[{alkesId:item.id,name:item.name,unit:item.unit||'Eksemplar',price:Number(item.price),qty}],totalAmount:total,shippingNote:String(fd.get('shippingNote')||'').trim(),proofFile:proof});
+        close();toast('Pesanan buku fisik terkirim.');
+        renderMemberModules(true);
+      }finally{setBuffering(false);}
+      return;
+    }
+    if(kind==='verify-alkes-order'){
+      adminOnly();
+      const decision=event.submitter?.value;
+      await B.verifyAlkesOrder(form.dataset.id,decision==='confirm',String(fd.get('note')||'').trim(),me.uid);
+      close();toast(decision==='confirm'?'Pesanan dikonfirmasi & kuitansi diterbitkan.':'Pesanan ditolak.');
+      return;
+    }
+    if(kind==='program-ukom'){
+      adminOnly();
+      const totalFee=Number(fd.get('totalFee')||0), minDownPayment=Number(fd.get('minDownPayment')||0);
+      if(minDownPayment>totalFee)throw new Error('Minimal bayar DP tidak boleh melebihi total biaya.');
+      await B.addProgram({title:String(fd.get('title')||'').trim(),description:String(fd.get('description')||'').trim(),totalFee,minDownPayment,kind:'ukom'});
+      form.reset();toast('Paket Bimbingan UKOM ditambahkan.');
+      return;
+    }
+    if(kind==='save-ukom-progress'){
+      member();
+      const enr=state.enrollments.find(e=>e.id===form.dataset.id);
+      if(!enr)throw new Error('Data tidak ditemukan.');
+      const ukomChecklist={};
+      for(const s of UKOM_STEPS){
+        ukomChecklist[s.key]={done:Boolean(fd.get('done_'+s.key)),note:String(fd.get('note_'+s.key)||'').trim()};
+      }
+      await B.saveUkomChecklist(enr.id, ukomChecklist);
+      close();toast('Progres belajar UKOM disimpan.');
+      return;
+    }
+    if(kind==='save-ukom-review'){
+      adminOnly();
+      await B.saveUkomReview(form.dataset.id,{ukomStage:String(fd.get('ukomStage')||'').trim(),evaluationNote:String(fd.get('evaluationNote')||'').trim()});
+      close();toast('Progres bimbingan UKOM diperbarui.');
+      return;
+    }
+    if(kind==='program-pmk'){
+      adminOnly();
+      const totalFee=Number(fd.get('totalFee')||0), minDownPayment=Number(fd.get('minDownPayment')||0);
+      if(minDownPayment>totalFee)throw new Error('Minimal bayar DP tidak boleh melebihi total biaya.');
+      await B.addProgram({title:String(fd.get('title')||'').trim(),description:String(fd.get('description')||'').trim(),totalFee,minDownPayment,kind:'pmk'});
+      form.reset();toast('Paket bimbingan PMK ditambahkan.');
+      return;
+    }
+    if(kind==='save-pmk-docs'){
+      member();
+      const enr=state.enrollments.find(e=>e.id===form.dataset.id);
+      if(!enr)throw new Error('Data bimbingan tidak ditemukan.');
+      const pmkChecklist={};
+      for(const s of PMK_STEPS){
+        pmkChecklist[s.key]={done:Boolean(fd.get('done_'+s.key)),note:String(fd.get('note_'+s.key)||'').trim()};
+      }
+      let pmkDocPath=enr.pmkDocPath||'';
+      const pmkFile=fd.get('pmkFile');
+      if(pmkFile && pmkFile.size>0){
+        B.checkFile(pmkFile,['image/jpeg','image/png','image/webp'],5);
+        setBuffering(true,'Mengunggah berkas PMK…');
+        try{pmkDocPath=await B.uploadFile('pmk-docs',pmkFile);}finally{setBuffering(false);}
+      }
+      await B.savePmkChecklist(enr.id,{pmkChecklist,pmkDocPath});
+      close();toast('Checklist & berkas PMK disimpan.');
+      return;
+    }
+    if(kind==='save-pmk-review'){
+      adminOnly();
+      await B.savePmkReview(form.dataset.id,{pmkStage:String(fd.get('pmkStage')||'').trim(),evaluationNote:String(fd.get('evaluationNote')||'').trim()});
+      close();toast('Progres bimbingan PMK diperbarui.');
+      return;
+    }
+ 
+    // --- SUBMIT EVALUASI DIGITAL EXAM (PESERTA) ---
+    if(kind==='submit-evaluation-exam'){
+      member();
+      const evalId=form.dataset.evalId;
+      const ev=(state.evaluations||[]).find(x=>x.id===evalId);
+      if(!ev)throw new Error('Data evaluasi tidak ditemukan.');
+      const qs=Array.isArray(ev.questions)?ev.questions:[];
+      const answersMap=activeEvalSession?.answers||{};
+      qs.forEach(q=>{
+        const picked=fd.get('q_'+q.id);
+        if(picked!==null && picked!==undefined && picked!==''){
+          answersMap[q.id]=Number(picked);
+        }
+      });
+ 
+      let correctCount=0;
+      const questionRecap=qs.map(q=>{
+        const selectedIndex=answersMap[q.id]!==undefined&&answersMap[q.id]!==null&&answersMap[q.id]!==''?Number(answersMap[q.id]):-1;
+        const correctIndex=Number(q.answerIndex??0);
+        const isCorrect=selectedIndex===correctIndex;
+        if(isCorrect)correctCount++;
+        return {
+          questionId:q.id,
+          questionText:q.text||'',
+          options:Array.isArray(q.options)?q.options:[],
+          selectedIndex,
+          correctIndex,
+          isCorrect,
+          explanation:q.explanation||''
+        };
+      });
+ 
+      const totalQuestions=qs.length||1;
+      const score=Math.round((correctCount/totalQuestions)*100);
+      const predicate=computeAutoPredicate(score);
+ 
+      setBuffering(true,'Menghitung nilai & menyimpan hasil evaluasi…');
+      try{
+        const subId=await B.submitEvaluationResult({
+          evaluationId:ev.id,
+          evaluationTitle:ev.title||'',
+          programId:ev.programId||'',
+          programTitle:ev.programTitle||'',
+          userId:me.uid,
+          userName:profile?.fullTitleName||profile?.name||me.email,
+          userBatch:profile?.batch||'',
+          score,
+          predicate,
+          correctCount,
+          totalQuestions,
+          questionRecap
+        });
+ 
+        const matchingEnrs=state.enrollments.filter(e=>e.userId===me.uid&&(!ev.programId||e.programId===ev.programId));
+        for(const enr of matchingEnrs){
+          try{
+            await B.saveEnrollmentGrade(enr.id,{
+              score,
+              predicate,
+              evaluationNote:`Nilai otomatis dari Evaluasi Digital "${ev.title}" (${correctCount}/${totalQuestions} benar).`
+            });
+          }catch{}
+        }
+ 
+        stopEvalCountdown();
+        activeEvalSession=null;
+        toast(`Evaluasi selesai! Nilai Anda: ${score}/100 (${predicate}).`);
+        renderMemberEvaluations(true);
+ 
+        const createdSub={
+          id:subId||uid(),
+          evaluationId:ev.id,
+          evaluationTitle:ev.title,
+          score,
+          predicate,
+          correctCount,
+          totalQuestions,
+          questionRecap,
+          status:'submitted'
+        };
+        openSubmissionRecapModal(createdSub);
+      }finally{setBuffering(false);}
+      return;
+    }
+ 
+    // --- SAVE EVALUASI EXAM (ADMIN) ---
+    if(kind==='save-evaluation-exam'){
+      adminOnly();
+      const meta=readBuilderFormIntoState();
+      const title=String(meta.title||'').trim();
+      const programId=String(meta.programId||'').trim();
+      const targetBatch=String(meta.targetBatch||'ALL').trim()||'ALL';
+      const durationMinutes=Math.max(1,Math.min(300,Number(meta.durationMinutes||30)));
+      const description=String(meta.description||'').trim();
+      const active=Boolean(meta.active);
+ 
+      if(!title)throw new Error('Judul evaluasi wajib diisi.');
+      if(!programId)throw new Error('Pilih pelatihan terkait.');
+      const prog=state.programs.find(p=>p.id===programId);
+ 
+      const cleanQuestions=[];
+      for(let i=0;i<builderQuestions.length;i++){
+        const q=builderQuestions[i];
+        const qText=String(q.text||'').trim();
+        const opts=(q.options||[]).map(o=>String(o||'').trim()).filter(Boolean);
+        if(!qText)throw new Error(`Pertanyaan pada Soal Nomor ${i+1} wajib diisi.`);
+        if(opts.length<2)throw new Error(`Soal Nomor ${i+1} minimal memiliki 2 pilihan jawaban.`);
+        const ansIdx=Number(q.answerIndex||0);
+        if(ansIdx<0 || ansIdx>=opts.length)throw new Error(`Kunci jawaban Soal Nomor ${i+1} tidak valid.`);
+        cleanQuestions.push({
+          id:q.id||('q_'+uid().slice(0,8)),
+          text:qText,
+          options:opts,
+          answerIndex:ansIdx,
+          explanation:String(q.explanation||'').trim()
+        });
+      }
+ 
+      setBuffering(true,'Menyimpan paket evaluasi digital…');
+      try{
+        await B.saveEvaluationExam({
+          id:meta.editId||'',
+          title,
+          programId,
+          programTitle:prog?.title||'',
+ 
+[Showing 5625 of 6063 lines. The Edit tab has the whole file.]
