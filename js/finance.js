@@ -71,11 +71,10 @@ export const HauraFinance = {
       pendingAmount
     };
   },
-  canAccessChat(user, enrollments = [], isAdmin = false) {
+  canAccessChat(user, _enrollments = [], isAdmin = false) {
     if (isAdmin) return true;
     if (!user || user.status !== 'approved') return false;
-    if (user.chatAccess === true || user.effectiveChatAccess === true) return true;
-    return (enrollments || []).some(e => this.isPaidFull(e));
+    return user.chatAccess === true || user.effectiveChatAccess === true;
   },
   checkSubscriptionGate(user, settings = {}, serverTimeMs = Date.now(), isAdmin = false) {
     const gate = settings?.subscriptionGate || {};
@@ -98,17 +97,17 @@ export const HauraFinance = {
       daysLeft: 0,
       price: Number(gate.price || 50000),
       durationDays: Number(gate.durationDays || 365),
-      packageName: gate.packageName || 'Akses Portal & Modul 1 Tahun'
+      packageName: gate.packageName || 'Akses Portal 1 Tahun'
     };
   },
   statusLabel(enr) {
     if (this.isLegacyFree(enr) && !enr?.forcePaidFull) return { code: 'approved', text: 'Terdaftar' };
-    if (this.isDiscountedFull(enr)) return { code: 'approved', text: 'Lunas (Harga Khusus)' };
+    if (this.isDiscountedFull(enr)) return { code: 'approved', text: 'Lunas (Khusus)' };
     if (this.isPaidFull(enr)) return { code: 'approved', text: 'Lunas' };
     const paid = Number(enr?.paidAmount || 0);
     const hasPending = (enr?.payments || []).some(p => p.status === 'pending');
-    if (paid > 0) return { code: 'pending', text: hasPending ? 'DP Terkonfirmasi · Pelunasan Dicek' : 'DP Terkonfirmasi · Belum Lunas' };
-    return { code: 'pending', text: hasPending ? 'Menunggu Verifikasi Bukti' : 'Belum Bayar' };
+    if (paid > 0) return { code: 'pending', text: hasPending ? 'DP Diterima · Menunggu Pelunasan' : 'DP Diterima · Belum Lunas' };
+    return { code: 'pending', text: hasPending ? 'Menunggu Verifikasi' : 'Belum Bayar' };
   },
   calculateRecap(enrollments = [], chatPayments = [], alkesOrders = [], expenses = [], filterProgramId = 'ALL', accessPayments = []) {
     if (!Array.isArray(chatPayments)) {
@@ -229,7 +228,7 @@ export const HauraFinance = {
     const dt = r.confirmedAt ? new Date(r.confirmedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }) : new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
     const isLunas = r.isPaidFull === true || Number(r.remainingBalance || 0) <= 0;
     const isSpecial = isLunas && Number(r.billedTotal || 0) > 0 && Number(r.paidAmount || 0) < Number(r.billedTotal || 0);
-    const methodLabel = r.method === 'cash' ? 'Tunai (Cash)' : 'Transfer / QRIS';
+    const methodLabel = r.method === 'cash' ? 'Tunai' : 'Transfer / QRIS';
     const verifyUrl = `${location.origin}${location.pathname}?kuitansi=${encodeURIComponent(r.receiptNumber || '')}`;
     return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -261,7 +260,7 @@ export const HauraFinance = {
   .btn{background:#087b4b;color:#fff;border:0;padding:10px 16px;border-radius:8px;font-weight:700;cursor:pointer}
   @media print{body{background:#fff;padding:0}.actions{display:none}.sheet{border-radius:0;box-shadow:none}}
 </style></head><body>
-<div class="actions"><button class="btn" onclick="window.print()">Cetak / Simpan PDF Kuitansi</button></div>
+<div class="actions"><button class="btn" onclick="window.print()">Cetak / Simpan PDF</button></div>
 <div class="sheet">
   <div class="watermark">${isLunas ? 'LUNAS' : 'ANGSURAN'}</div>
   <div class="head">
@@ -277,24 +276,24 @@ export const HauraFinance = {
   <table class="info">
     <tr><td class="lbl">Telah Terima Dari</td><td>: <strong>${esc(r.participantName || 'Peserta')}</strong> (${esc(r.institution || '-')})</td></tr>
     <tr><td class="lbl">Program / Keperluan</td><td>: ${esc(r.programTitle || '-')} — ${esc(r.label || 'Pembayaran')}</td></tr>
-    <tr><td class="lbl">Metode Pembayaran</td><td>: <strong>${esc(methodLabel)}</strong> · <span class="badge">${isSpecial ? 'LUNAS (HARGA KHUSUS)' : (isLunas ? 'LUNAS' : 'BELUM LUNAS / CICILAN')}</span></td></tr>
+    <tr><td class="lbl">Metode Pembayaran</td><td>: <strong>${esc(methodLabel)}</strong> · <span class="badge">${isSpecial ? 'LUNAS (HARGA KHUSUS)' : (isLunas ? 'LUNAS' : 'ANGSURAN')}</span></td></tr>
     <tr><td class="lbl">Nominal Diterima</td><td>: <strong style="font-size:16px;color:#087b4b">${esc(this.money(r.amount))}</strong></td></tr>
   </table>
   <div class="terbilang">Terbilang: # ${esc(this.terbilang(r.amount))} #</div>
   ${Number(r.billedTotal || 0) > 0 ? `
   <div class="summary-box">
-    <div class="sum-card"><small>Biaya Standar Program</small><strong>${esc(this.money(r.billedTotal))}</strong></div>
-    <div class="sum-card"><small>Total Sudah Dibayar</small><strong style="color:#087b4b">${esc(this.money(r.paidAmount))}</strong></div>
+    <div class="sum-card"><small>Biaya Standar</small><strong>${esc(this.money(r.billedTotal))}</strong></div>
+    <div class="sum-card"><small>Total Dibayar</small><strong style="color:#087b4b">${esc(this.money(r.paidAmount))}</strong></div>
     <div class="sum-card"><small>Sisa Tagihan</small><strong style="color:${isLunas ? '#166534' : '#b45309'}">${esc(this.money(isLunas ? 0 : r.remainingBalance))}</strong></div>
   </div>` : ''}
   <div class="foot">
     <div>
-      <div>Kuitansi sah diterbitkan secara elektronik oleh sistem Haura Institute.</div>
-      <div>Verifikasi keaslian: <strong>${esc(verifyUrl)}</strong></div>
+      <div>Kuitansi sah diterbitkan secara elektronik oleh Haura Institute.</div>
+      <div>Verifikasi: <strong>${esc(verifyUrl)}</strong></div>
     </div>
     <div class="sign">
       <div>Lombok Tengah, ${esc(dt)}</div>
-      <div>Penerima / Pengelola,</div>
+      <div>Penerima,</div>
       <div class="line">${esc(r.receiverName || 'Ns. Ahmad Fudhali, S.Kep., M.Tr.Kep.')}</div>
     </div>
   </div>
