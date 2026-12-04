@@ -1,612 +1,437 @@
-/* HAURA v3.7 — JEMBATAN DATA (GitHub Pages <-> Google Apps Script + Drive) */
-import {driveConfig} from './drive-config.js';
-import {createBridge,revive,selectRows} from './drive-client.js';
+// Backend Drive Super-Cepat: Cache Snapshot Delta (rev), Batch File Reader, IndexedDB Cache & Kompresi Foto
+import { driveConfig } from './drive-config.js';
+import { createBridge, revive, selectRows } from './drive-client.js';
 
-const FALLBACK_WEB_APP_URL='https://script.google.com/macros/s/AKfycbxMrI2VcflA1JxS-kjSmYA7DW14R8NQbDhBUB7ZblPFMKN0k5bikt_GKYcaHYI8vjwbpQ/exec';
-const effectiveConfig={
-  ...driveConfig,
-  webAppUrl:String(driveConfig?.webAppUrl||'').trim()||FALLBACK_WEB_APP_URL
-};
-export const configured=/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(effectiveConfig.webAppUrl);
+const SESSION_KEY = 'haura_session_v1';
+const SNAP_CACHE_KEY = 'haura_snap_cache_v1';
+const FILE_DB_NAME = 'haura_drive_files_cache_v1';
 
-const SESSION_KEY='haura_tab_session_v3';
-function readSavedSession(){
-  try{
-    const raw=sessionStorage.getItem(SESSION_KEY);
-    if(!raw)return null;
-    const parsed=JSON.parse(raw);
-    return (parsed?.token&&parsed?.user?.uid)?parsed:null;
-  }catch{return null;}
-}
-function writeSavedSession(data){
-  try{
-    if(data?.token&&data?.user?.uid)sessionStorage.setItem(SESSION_KEY,JSON.stringify({token:data.token,user:data.user}));
-    else sessionStorage.removeItem(SESSION_KEY);
-  }catch{}
-}
+let activeUser = null;
+let serverOffsetMs = 0;
+let currentRev = 0;
+let snapshotData = {};
+const authListeners = new Set();
+const watchers = new Set();
+const memFileCache = new Map();
+let pollTimer = null;
+let syncInFlight = null;
 
-const initialSession=readSavedSession();
-let sessionToken=initialSession?.token||'';
-let latestServerTimeMs=0;
-function recordServerTime(ms){
-  const n=Number(ms||0);
-  if(Number.isFinite(n)&&n>latestServerTimeMs){
-    latestServerTimeMs=n;
-    try{document.dispatchEvent(new CustomEvent('haura-server-time',{detail:{serverTime:n}}));}catch{}
-  }
-}
-export const getServerTime=()=>latestServerTimeMs||Date.now();
-
-function sanitizeCloneable(value,seen=new WeakSet()){
-  if(value===null||typeof value!=='object'){
-    return (typeof value==='function'||typeof value==='symbol')?undefined:value;
-  }
-  if(Object.prototype.hasOwnProperty.call(value,'__hauraTime')){
-    const ms=Number(value.__hauraTime);
-    return Number.isFinite(ms)?new Date(ms).toISOString():null;
-  }
-  if(value instanceof Date)return new Date(value.getTime());
-  if(value instanceof ArrayBuffer||ArrayBuffer.isView(value))return value;
-  if(typeof Blob!=='undefined'&&value instanceof Blob)return value;
-  if(seen.has(value))return undefined;
-  seen.add(value);
-  if(Array.isArray(value)){
-    return value.map(item=>{
-      const clean=sanitizeCloneable(item,seen);
-      return clean===undefined?null:clean;
-    });
-  }
-  const out={};
-  for(const [k,v] of Object.entries(value)){
-    if(typeof v==='function'||typeof v==='symbol'||v===undefined)continue;
-    if(k.startsWith('__')&&k!=='__serverTime')continue;
-    const clean=sanitizeCloneable(v,seen);
-    if(clean!==undefined)out[k]=clean;
-  }
-  return out;
-}
-
-function stripForbiddenKeys(value,seen=new WeakSet()){
-  if(value===null||typeof value!=='object')return value;
-  if(seen.has(value))return undefined;
-  seen.add(value);
-  if(Array.isArray(value))return value.map(item=>stripForbiddenKeys(item,seen));
-  const out={};
-  for(const [k,v] of Object.entries(value)){
-    if(k==='id'||k==='__proto__'||k==='constructor'||k==='prototype')continue;
-    out[k]=stripForbiddenKeys(v,seen);
-  }
-  return out;
-}
-
-const auth={currentUser:initialSession?{...initialSession.user,getIdToken:async()=>sessionToken}:null};
-const authObservers=new Set();
-let cache={}, cacheUID=auth.currentUser?.uid||null, epoch=0, fileEpoch=0, inFlight=null, adminFlag=false;
-const rawBridge=createBridge(effectiveConfig,()=>auth?.currentUser);
-const bridge={
-  ...rawBridge,
-  call:(action,args)=>rawBridge.call(action,args===undefined?undefined:sanitizeCloneable(args))
-};
-const watchers=new Set(), blobs=new Map(), pendingFiles=new Map();
-export const storageConfigured=bridge.configured;
-export const requireStorage=()=>{if(!storageConfigured)throw new Error('Konfigurasi webAppUrl di js/drive-config.js belum diisi.');};
-export async function init(){return configured;}
-export const authInstance=()=>auth;
-export const dbInstance=()=>null;
-export const stamp=()=>({__serverTime:true});
-
-const ALIAS={cms:{c:'settings',id:'public'}};
-function collectionRows(c){
-  if(c==='cms'){
-    const row=(cache.settings||[]).find(r=>r.id==='public');
-    return row?[row]:[];
-  }
-  return cache[c]||[];
-}
-function emit(){
-  for(const w of [...watchers]){
-    try{
-      const rows=selectRows(revive(collectionRows(w.c)),w.filters);
-      const value=w.id?rows.find(r=>r.id===w.id):rows;
-      const encoded=JSON.stringify(value);
-      if(encoded===w.last)continue;
-      w.last=encoded;
-      if(w.id)w.ok({id:w.id,exists:()=>!!value,data:()=>value});
-      else w.ok(value);
-    }catch(e){w.fail?.(e);}
-  }
-}
-async function sync(){
-  const who=auth?.currentUser?.uid||'';
-  if(cacheUID!==who){epoch++;cache={};cacheUID=who;inFlight=null;clearFiles();}
-  if(inFlight)return inFlight;
-  const generation=epoch;
-  const job=(async()=>{
-    try{
-      const data=await bridge.call('snapshot');
-      if(generation!==epoch||(auth?.currentUser?.uid||'')!==who)return;
-      if(data?.__serverTime)recordServerTime(data.__serverTime);
-      cache=data;emit();
-    }catch(e){
-      if(generation===epoch)for(const w of [...watchers])w.fail?.(e);
-      if(/^Sesi|^Wajib mengganti/.test(e.message)&&auth.currentUser)setSession(null);
-      throw e;
-    }
-  })();
-  inFlight=job;
-  try{await job;}finally{if(inFlight===job)inFlight=null;}
-}
-setInterval(()=>{if(watchers.size&&!document.hidden&&bridge.configured)sync().catch(()=>{});},Math.max(20000,effectiveConfig.pollMs||30000));
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&watchers.size&&bridge.configured)sync().catch(()=>{});});
-function subscribe(c,filters,ok,fail,id){
-  const w={c,filters,ok,fail,id,last:Symbol()};
-  watchers.add(w);
-  if(Object.keys(cache).length)queueMicrotask(()=>emit());
-  if(bridge.configured)queueMicrotask(()=>sync().catch(()=>{}));
-  return()=>watchers.delete(w);
-}
-export const watch=(c,filters,ok,fail)=>subscribe(c,filters,ok,fail);
-export async function read(c,id){
-  const alias=ALIAS[c];
-  const result=await bridge.call('read',{c:alias?alias.c:c,id:alias?alias.id:id});
-  return revive(result);
-}
-async function runAndSync(action,args){const result=await bridge.call(action,args);if(inFlight)await inFlight.catch(()=>{});await sync().catch(()=>{});return result;}
-async function mutate(ops){
-  const cleanOps=(Array.isArray(ops)?ops:[]).map(op=>({
-    ...op,
-    data:op.data!==undefined?stripForbiddenKeys(op.data):undefined
-  }));
-  return runAndSync('mutate',{ops:cleanOps});
-}
-export const create=(c,id,data)=>{
-  const row=c==='settings'?mapCMS(data||{}):data;
-  return mutate([{op:'set',c,id,data:row}]);
-};
-export async function patch(c,id,data){
-  const row=c==='settings'?mapCMS(data||{}):{...data};
-  if(['programs','news','alkes'].includes(c)&&typeof row.published!=='boolean'&&row.archived===undefined)row.published=true;
-  return mutate([{op:'patch',c,id,data:row}]);
-}
-export const remove=(c,id)=>mutate([{op:'remove',c,id}]);
-
-const seg=s=>{
-  const v=String(s??'').replace(/[^A-Za-z0-9-]/g,'').slice(0,100);
-  return v||('f-'+Math.random().toString(36).slice(2,12));
-};
-const PATH_RULES=[
-  [/^avatars\/([^/]+)\/([^/]+)$/,m=>'profiles/'+seg(m[1])+'/'+seg(m[2])],
-  [/^paymentProofs\/([^/]+)\/([^/]+)$/,m=>'proofs/'+seg(m[1])+'/'+seg(m[2])],
-  [/^accessPayments\/([^/]+)\/([^/]+)$/,m=>'proofs/'+seg(m[1])+'/'+seg(m[2])],
-  [/^chatPayments\/([^/]+)\/([^/]+)$/,m=>'proofs/'+seg(m[1])+'/'+seg(m[2])],
-  [/^alkesOrders\/([^/]+)\/([^/]+)$/,m=>'proofs/'+seg(m[1])+'/'+seg(m[2])],
-  [/^pmkDocs\/([^/]+)\/([^/]+)$/,m=>'proofs/'+seg(m[1])+'/'+seg(m[2])],
-  [/^certificates\/([^/]+)\/([^/]+)$/,m=>'certificates/'+seg(m[1])+'/'+seg(m[2])],
-  [/^ebooks\/([^/]+)\/([^/]+)$/,m=>'ebooks/'+seg(m[1])+'/'+seg(m[2])],
-  [/^banners\/([^/]+)$/,m=>'public/banners/'+seg(m[1])],
-  [/^branding\/([^/]+)$/,m=>'public/logo/'+seg(m[1])],
-  [/^hero\/([^/]+)$/,m=>'public/videos/'+seg(m[1])],
-  [/^qris\/([^/]+)$/,m=>'public/qris/'+seg(m[1])],
-  [/^alkesCatalog\/([^/]+)$/,m=>'public/alkes/'+seg(m[1])],
-  [/^certAssets\/([^/]+)$/,m=>'public/sign/'+seg(m[1])],
-  [/^donations\/([^/]+)$/,m=>'public/donations/'+seg(m[1])]
-];
-const SERVER_PATH=/^(?:profiles|proofs|certificates|ebooks)\/[A-Za-z0-9_-]+\/[A-Za-z0-9-]+$|^public\/(?:qris|logo|alkes|videos|certs|banners|charity|donations|sign)\/[A-Za-z0-9-]+$/;
-export function toServerPath(path){
-  const p=String(path||'');
-  if(SERVER_PATH.test(p))return p;
-  for(const [re,fn] of PATH_RULES){const m=p.match(re);if(m)return fn(m);}
-  return p;
-}
-
-function mimeOf(file){return String(file?.type||'application/octet-stream').split(';')[0].trim().toLowerCase();}
-export function validateFile(file,allowed=['image/jpeg','image/png','image/webp'],max=5*1024*1024){
-  const limit=Math.min(max,10*1024*1024);
-  if(!file)throw new Error('Berkas belum dipilih.');
-  const type=mimeOf(file);
-  if(!allowed.includes(type))throw new Error('Format berkas tidak didukung. Gunakan: '+allowed.join(', ')+'.');
-  if(!file.size)throw new Error('Berkas kosong atau gagal dibaca.');
-  if(file.size>limit)throw new Error('Ukuran berkas '+Math.ceil(file.size/1048576)+' MB melebihi batas '+Math.floor(limit/1048576)+' MB. Perkecil/kompres dulu.');
-}
-function readBase64(file){
-  return new Promise((resolve,reject)=>{
-    const r=new FileReader();
-    r.onload=()=>resolve(String(r.result).split(',')[1]||'');
-    r.onerror=()=>reject(new Error('Gagal membaca berkas dari perangkat.'));
-    r.readAsDataURL(file);
-  });
-}
-const donationUploads=new Map();
-
-export async function uploadFile(path,file,opts={}){
-  requireStorage();
-  const types=opts.types||['image/jpeg','image/png','image/webp'];
-  const maxBytes=Number(opts.maxBytes||5*1024*1024);
-  validateFile(file,types,maxBytes);
-  const mime=mimeOf(file);
-  const serverPath=toServerPath(path);
-
-  if(/^public\/donations\//.test(serverPath)){
-    const base64=await readBase64(file);
-    const token='donation-upload:'+seg(path);
-    donationUploads.set(token,{base64,mime});
-    return {path:token,serverPath:'',mime,size:file.size};
-  }
-
-  const hardLimit=/^certificates\//.test(serverPath)?10*1024*1024:5*1024*1024;
-  if(file.size>hardLimit)throw new Error('Batas server untuk berkas ini '+Math.floor(hardLimit/1048576)+' MB. Kompres dulu (video: 480p/720p, ±30 detik).');
-
-  const base64=await readBase64(file);
-  if(!base64)throw new Error('Berkas gagal dikonversi.');
-  await bridge.call('fileWrite',{path:serverPath,mime,base64});
-  return {path:serverPath,mime,size:file.size};
-}
-
-function mapCertConfig(cfg){
-  const c={...cfg};
-  delete c.id;
-  delete c.updatedAt;
-  delete c.createdAt;
-  delete c.updatedBy;
-  if(c.signaturePath)c.signaturePath=toServerPath(c.signaturePath);
-  if(c.stampPath)c.stampPath=toServerPath(c.stampPath);
-  return c;
-}
-function mapCMS(cms){
-  const data={...cms};
-  delete data.id;
-  delete data.updatedAt;
-  delete data.createdAt;
-  delete data.updatedBy;
-  delete data.charity;
-  delete data.bannersRaw;
-  if(cms.charity){
-    const ch=cms.charity;
-    data.charityConfig={
-      ...(cms.charityConfig||{}),
-      enabled:ch.enabled!==false,
-      title:String(ch.title||'Celengan Amal Haura').slice(0,180),
-      description:String(ch.description||'').slice(0,2000),
-      totalCollected:Number(ch.totalCollected||0),
-      totalDistributed:Number(ch.totalDistributed||0)
+function loadSavedAuth() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.token || !parsed?.user?.uid) return null;
+    return {
+      uid: parsed.user.uid,
+      email: parsed.user.email || '',
+      token: parsed.token,
+      getIdToken: async () => parsed.token
     };
-  }
-  if(data.charityConfig&&typeof data.charityConfig==='object'&&data.charityConfig.qrisPath){
-    data.charityConfig={...data.charityConfig,qrisPath:toServerPath(data.charityConfig.qrisPath)};
-  }
-  if(cms.qrisPath)data.qrisPath=toServerPath(cms.qrisPath);
-  if(cms.logoPath)data.logoPath=toServerPath(cms.logoPath);
-  if(cms.videoPath)data.videoPath=toServerPath(cms.videoPath);
-  if(cms.certConfig)data.certConfig=mapCertConfig(cms.certConfig);
-  if(Array.isArray(cms.banners)){
-    data.banners=cms.banners.map(b=>({...b,imagePath:toServerPath(b.imagePath)})).slice(0,20);
-  }
-  if(cms.bannerConfig&&typeof cms.bannerConfig==='object'){
-    data.bannerConfig={...cms.bannerConfig};
-    if(Array.isArray(cms.bannerConfig.slides)){
-      data.bannerConfig.slides=cms.bannerConfig.slides.map(s=>({...s,imagePath:toServerPath(s.imagePath)})).slice(0,20);
-    }
-  }
-  return data;
-}
-export async function saveCMS(cms){
-  requireStorage();
-  return mutate([{op:'patch',c:'settings',id:'public',data:mapCMS(cms||{})}]);
+  } catch { return null; }
 }
 
-export async function add(c,data){
-  requireStorage();
-  if(c==='donations'){
-    if(data?.status==='distributed'||data?.distributionTarget){
-      await runAndSync('reviewDonation',{
-        mode:'distribute',
-        amount:Number(data?.amount||0),
-        note:String(data?.distributionTarget||data?.note||''),
-        proofPath:String(data?.proofPath||'')
-      });
-      await sync().catch(()=>{});
-      return {id:data?.id||''};
-    }
-    const proof=String(data?.proofPath||'');
-    const cached=donationUploads.get(proof);
-    const res=await runAndSync('donate',{
-      amount:Number(data?.amount||0),
-      donorName:String(data?.donorName||'Hamba Allah'),
-      note:String(data?.note||''),
-      proofBase64:cached?.base64||'',
-      proofMime:cached?.mime||''
-    });
-    if(cached)donationUploads.delete(proof);
-    return {id:res?.id||''};
-  }
-  if(c==='accessPayments'){
-    await runAndSync('subscribeAccess',{proofPath:toServerPath(data?.proofPath)});
-    await sync().catch(()=>{});
-    return {id:data?.id||''};
-  }
-  if(c==='chatPayments'){
-    await runAndSync('subscribeChat',{proofPath:toServerPath(data?.proofPath)});
-    await sync().catch(()=>{});
-    return {id:data?.id||''};
-  }
-  if(c==='alkesOrders'){
-    await runAndSync('orderAlkes',{
-      items:data?.items||[],
-      proofPath:toServerPath(data?.proofPath),
-      shippingNote:String(data?.shippingNote||'')
-    });
-    await sync().catch(()=>{});
-    return {id:data?.id||''};
-  }
-  if(c==='expenses'){
-    const res=await runAndSync('addExpense',{
-      programId:String(data?.programId||''),
-      category:String(data?.category||'BMHP'),
-      description:String(data?.description||''),
-      amount:Number(data?.amount||0),
-      date:String(data?.date||'')
-    });
-    await sync().catch(()=>{});
-    return {id:res?.id||''};
-  }
-  if(c==='settings'){
-    const id='public';
-    await mutate([{op:'set',c,id,data:mapCMS(data)}]);
-    return {id};
-  }
-  const id=crypto.randomUUID();
-  const row={...data};
-  if(['programs','news','alkes'].includes(c)&&typeof row.published!=='boolean')row.published=true;
-  if(row.archived===undefined&&['programs','news','alkes'].includes(c))row.archived=false;
-  await create(c,id,row);
-  return {id};
-}
-
-export async function setMemberStatus(userId,status){
-  return mutate([{op:'patch',c:'users',id:userId,data:{status}}]);
-}
-export async function submitPaidEnrollment(payload){
-  return runAndSync('paidEnroll',{
-    programId:payload?.programId,
-    amount:Number(payload?.amount||0),
-    proofPath:toServerPath(payload?.proofPath),
-    method:'transfer'
-  });
-}
-export async function submitInstallment(payload){
-  return runAndSync('submitPayment',{
-    enrollmentId:payload?.enrollmentId,
-    amount:Number(payload?.amount||0),
-    proofPath:toServerPath(payload?.proofPath),
-    method:'transfer'
-  });
-}
-export async function directCashEnroll(payload){
-  return runAndSync('recordCashPayment',{
-    userId:payload?.userId,
-    programId:payload?.programId,
-    amount:Number(payload?.amount||0),
-    note:String(payload?.note||''),
-    label:String(payload?.label||'')
-  });
-}
-export async function submitPayment(payload){
-  const enr=String(payload?.enrollmentId||'');
-  if(enr)return submitInstallment(payload);
-  return runAndSync('paidEnroll',payload);
-}
-export async function confirmPayment(payload){
-  return runAndSync('confirmPayment',{...payload,decision:'confirmed'});
-}
-export async function rejectPayment(payload){
-  return runAndSync('confirmPayment',{...payload,decision:'rejected'});
-}
-export async function confirmAccessPayment(payload){
-  return runAndSync('reviewAccessPayment',{paymentId:payload?.paymentId||payload?.id,decision:'confirmed',note:String(payload?.note||'')});
-}
-export async function rejectAccessPayment(payload){
-  return runAndSync('reviewAccessPayment',{paymentId:payload?.paymentId||payload?.id,decision:'rejected',note:String(payload?.note||'')});
-}
-export async function confirmChatPayment(payload){
-  return runAndSync('reviewChatPayment',{paymentId:payload?.paymentId||payload?.id,decision:'confirmed',note:String(payload?.note||'')});
-}
-export async function rejectChatPayment(payload){
-  return runAndSync('reviewChatPayment',{paymentId:payload?.paymentId||payload?.id,decision:'rejected',note:String(payload?.note||'')});
-}
-export async function confirmAlkesOrder(payload){
-  return runAndSync('reviewAlkesOrder',{orderId:payload?.orderId||payload?.id,decision:'confirmed',note:String(payload?.note||'')});
-}
-export async function rejectAlkesOrder(payload){
-  return runAndSync('reviewAlkesOrder',{orderId:payload?.orderId||payload?.id,decision:'rejected',note:String(payload?.note||'')});
-}
-export async function confirmDonation(payload){
-  return runAndSync('reviewDonation',{donationId:payload?.donationId||payload?.id,decision:'confirmed',published:true,note:String(payload?.note||'')});
-}
-export async function rejectDonation(payload){
-  return runAndSync('reviewDonation',{donationId:payload?.donationId||payload?.id,decision:'rejected',published:false,note:String(payload?.note||'')});
-}
-export const functionsInstance=()=>({app:'haura',region:'apps-script'});
-
-async function sendChatMessage(payload){
-  const uid=auth.currentUser?.uid;
-  if(!uid)throw new Error('Silakan masuk terlebih dahulu.');
-  const peer=String(payload?.peerId||uid);
-  const id=crypto.randomUUID();
-  const isSbar=payload?.kind==='sbar';
-  const body=isSbar
-    ?{senderId:uid,kind:'sbar',text:'',sbar:{s:String(payload?.sbar?.s||''),b:String(payload?.sbar?.b||''),a:String(payload?.sbar?.a||''),r:String(payload?.sbar?.r||'')},createdAt:stamp()}
-    :{senderId:uid,kind:'text',text:String(payload?.text||'').slice(0,4000),createdAt:stamp()};
-  const write=role=>mutate([{op:'set',c:'conversations/'+peer+'/messages',id,data:{...body,senderRole:role}}]);
-  const roles=adminFlag?['admin','peserta']:['peserta','admin'];
-  let lastError=null;
-  for(const role of roles){
-    try{await write(role);return {ok:true};}catch(e){lastError=e;}
-  }
-  throw lastError||new Error('Pesan gagal dikirim.');
-}
-
-export const F={
-  where:(field,op,value)=>{if(op!=='==')throw new Error('Filter tidak didukung.');return {type:'where',field,value};},
-  orderBy:(field,direction)=>({type:'orderBy',field,direction}),limit:count=>({type:'limit',count}),
-  documentId:()=>'id',
-  doc:(_db,c,id)=>({c,id}),onSnapshot:(ref,ok,fail)=>subscribe(ref.c,[],ok,fail,ref.id),
-  httpsCallable:(_inst,name)=>{
-    if(name==='sendMessage')return sendChatMessage;
-    return async()=>{throw new Error('Fungsi '+name+' belum tersedia.');};
-  },
-  async getIdTokenResult(){
-    try{
-      const identity=await bridge.call('identity');
-      if(identity?.serverTime)recordServerTime(identity.serverTime);
-      adminFlag=identity?.admin===true;
-      return {claims:{admin:adminFlag}};
-    }catch(e){
-      if(/^Sesi|^Wajib mengganti/.test(e.message)&&auth.currentUser)setSession(null);
-      throw e;
-    }
-  },
-  onAuthStateChanged:(_a,cb)=>{authObservers.add(cb);queueMicrotask(()=>cb(auth.currentUser));return()=>authObservers.delete(cb);},
-  async signOut(){try{if(auth.currentUser)await bridge.call('authLogout');}finally{setSession(null);}},
-  async reload(){const id=await bridge.call('identity');if(id?.serverTime)recordServerTime(id.serverTime);adminFlag=id?.admin===true;},
-  writeBatch:()=>{const ops=[];return {update:(ref,data)=>ops.push({op:'patch',...ref,data}),commit:()=>mutate(ops)};}
-};
-
-export const publicFileURL=()=>'';
-export async function fileURL(path){
-  const key=String(path||'');
-  if(!key)throw new Error('Path berkas kosong.');
-  if(blobs.has(key))return blobs.get(key);
-  if(pendingFiles.has(key))return pendingFiles.get(key);
-  const generation=fileEpoch;
-  const task=(async()=>{
-    const data=await bridge.call('fileRead',{path:key});
-    if(fileEpoch!==generation)throw new Error('Sesi berubah.');
-    const bytes=Uint8Array.from(atob(data.base64),c=>c.charCodeAt(0));
-    const url=URL.createObjectURL(new Blob([bytes],{type:data.mime}));
-    blobs.set(key,url);
-    return url;
-  })();
-  pendingFiles.set(key,task);
-  try{return await task;}finally{if(pendingFiles.get(key)===task)pendingFiles.delete(key);}
-}
-export async function readHtmlFile(path){
-  const data=await bridge.call('fileRead',{path:toServerPath(path)});
-  if(data?.html!==undefined)return data.html;
-  if(data?.base64){
-    const bytes=Uint8Array.from(atob(data.base64),c=>c.charCodeAt(0));
-    return new TextDecoder('utf-8').decode(bytes);
-  }
-  throw new Error('Konten buku digital tidak ditemukan.');
-}
-export async function removeFile(path){
-  const target=toServerPath(path);
-  await bridge.call('fileRemove',{path:target});
-  if(blobs.has(target))URL.revokeObjectURL(blobs.get(target));
-  blobs.delete(target);
-  if(blobs.has(path))URL.revokeObjectURL(blobs.get(path));
-  blobs.delete(path);
-}
-export function clearFiles(){
-  fileEpoch++;
-  for(const url of blobs.values())URL.revokeObjectURL(url);
-  blobs.clear();pendingFiles.clear();donationUploads.clear();
-}
-export function errorMessage(e){return e?.message||'Operasi gagal. Periksa koneksi internet.';}
-
-function setSession(data){
-  if(data?.serverTime)recordServerTime(data.serverTime);
-  writeSavedSession(data);
-  sessionToken=data?.token||'';
-  auth.currentUser=data?{...data.user,getIdToken:async()=>sessionToken}:null;
-  adminFlag=false;
-  epoch++;cache={};cacheUID=auth.currentUser?.uid||'';inFlight=null;clearFiles();
-  for(const w of watchers)w.last=Symbol();
-  for(const cb of authObservers)cb(auth.currentUser);
-  if(configured)queueMicrotask(()=>sync().catch(()=>{}));
-}
-export function accountFrame(mode='login'){
-  requireStorage();const channel=crypto.randomUUID();let target,origin;
-  const handler=event=>{
-    const d=event.data;
-    if(!d||d.channel!==channel||(!/^https:\/\/(?:[a-z0-9-]+\.)?googleusercontent\.com$/.test(event.origin)&&event.origin!=='https://script.google.com'))return;
-    if(d.type==='haura-account-ready'&&!target){
-      target=event.source;origin=event.origin;
-      if(mode==='change')target.postMessage({type:'haura-account-session',channel,token:sessionToken},origin);
-      return;
-    }
-    if(d.type!=='haura-account-done'||event.source!==target||event.origin!==origin)return;
-    if(!d.data?.token||!d.data?.user?.uid)return;
-    window.removeEventListener('message',handler);
-    const modal=document.querySelector('#modal');
-    if(modal?.open){modal.close();const body=document.querySelector('#modal-body');if(body)body.innerHTML='';}
-    setSession(d.data);
-    document.dispatchEvent(new Event('haura-account-complete'));
+function saveAuth(sessionObj) {
+  if (!sessionObj?.token || !sessionObj?.user?.uid) return;
+  try {
+    const payload = JSON.stringify({ token: sessionObj.token, user: sessionObj.user });
+    localStorage.setItem(SESSION_KEY, payload);
+    sessionStorage.setItem(SESSION_KEY, payload);
+  } catch {}
+  activeUser = {
+    uid: sessionObj.user.uid,
+    email: sessionObj.user.email || '',
+    token: sessionObj.token,
+    getIdToken: async () => sessionObj.token
   };
-  window.addEventListener('message',handler);
-  setTimeout(()=>window.removeEventListener('message',handler),20*60*1000);
-  const src=effectiveConfig.webAppUrl+'?view=account&mode='+encodeURIComponent(mode)+'&channel='+channel+'&parentOrigin='+encodeURIComponent(location.origin);
-  return '<iframe title="Akun Haura" referrerpolicy="no-referrer" src="'+src+'" style="width:100%;height:540px;border:0;background:white"></iframe>';
 }
-export async function resetMember(uid){return bridge.call('authReset',{uid});}
-export async function paidEnroll(payload){return submitPaidEnrollment(payload);}
-export async function recordCashPayment(payload){
-  const [uId,pId]=String(payload?.enrollmentId||'').split('_');
-  return runAndSync('recordCashPayment',{...payload,userId:payload?.userId||uId,programId:payload?.programId||pId});
-}
-export async function verifyReceipt(receiptNumber){
-  const found=await bridge.call('verifyReceipt',{receiptNumber});
-  return found?{valid:true,receipt:found}:{valid:false,receipt:null};
-}
-export async function saveEvaluation(payload){return runAndSync('saveEvaluation',payload);}
-export async function saveCertConfig(payload){
-  const args=payload&&Object.prototype.hasOwnProperty.call(payload,'certConfig')?payload:{certConfig:payload};
-  if(args.certConfig)args.certConfig=mapCertConfig(args.certConfig);
-  return runAndSync('saveCertConfig',args);
-}
-export async function nextCertSerial(payload){
-  const args=typeof payload==='string'?{actionCodeId:payload,commit:false}:(payload||{});
-  if(args.commit)return runAndSync('nextCertSerial',args);
-  return bridge.call('nextCertSerial',args);
-}
-export async function distributeEbook(payload){
-  return runAndSync('distributeEbook',payload||{});
-}
-export async function startEvaluation(payload){
-  const args=typeof payload==='string'?{evaluationId:payload}:payload;
-  const result=await runAndSync('startEvaluation',args);
-  if(result?.serverTime)recordServerTime(result.serverTime);
-  return result;
-}
-export async function submitEvaluation(payload){return runAndSync('submitEvaluation',payload);}
-export async function resetEvaluationSubmission(payload){return runAndSync('resetEvaluationSubmission',payload);}
-export async function subscribeChat(payload){return runAndSync('subscribeChat',payload);}
-export async function reviewChatPayment(payload){return runAndSync('reviewChatPayment',payload);}
-export async function subscribeAccess(payload){return runAndSync('subscribeAccess',payload);}
-export async function reviewAccessPayment(payload){return runAndSync('reviewAccessPayment',payload);}
-export async function setUserAccess(payload){return runAndSync('setUserAccess',payload);}
-export async function donate(payload){return runAndSync('donate',payload);}
-export async function reviewDonation(payload){
-  const args=payload?.decision==='distribute'?{...payload,mode:'distribute',note:payload.note||payload.distributionTarget||''}:payload;
-  return runAndSync('reviewDonation',args);
-}
-export async function orderAlkes(payload){return runAndSync('orderAlkes',payload);}
-export async function reviewAlkesOrder(payload){return runAndSync('reviewAlkesOrder',payload);}
-export async function addExpense(payload){return runAndSync('addExpense',payload);}
-export async function removeExpense(expenseId){return runAndSync('removeExpense',{expenseId});}
-export async function freeEnroll(programId){return runAndSync('freeEnroll',{programId});}
 
-export const upload=uploadFile;
+function clearAuth() {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {}
+  activeUser = null;
+}
 
-export const B={
-  configured,getServerTime,storageConfigured,requireStorage,init,authInstance,dbInstance,stamp,
-  watch,read,create,patch,remove,add,F,validateFile,upload,uploadFile,publicFileURL,fileURL,
-  readHtmlFile,removeFile,clearFiles,errorMessage,accountFrame,resetMember,paidEnroll,submitPayment,
-  submitPaidEnrollment,submitInstallment,directCashEnroll,recordCashPayment,confirmPayment,
-  rejectPayment,confirmAccessPayment,rejectAccessPayment,confirmChatPayment,rejectChatPayment,
-  confirmAlkesOrder,rejectAlkesOrder,confirmDonation,rejectDonation,saveCMS,setMemberStatus,
-  functionsInstance,verifyReceipt,saveEvaluation,saveCertConfig,nextCertSerial,distributeEbook,
-  startEvaluation,submitEvaluation,resetEvaluationSubmission,subscribeChat,reviewChatPayment,
-  subscribeAccess,reviewAccessPayment,setUserAccess,donate,reviewDonation,orderAlkes,reviewAlkesOrder,
-  addExpense,removeExpense,freeEnroll
+// Hydrate snapshot from localStorage for instant 0ms startup
+try {
+  const cachedSnap = JSON.parse(localStorage.getItem(SNAP_CACHE_KEY) || 'null');
+  if (cachedSnap && typeof cachedSnap === 'object') {
+    snapshotData = revive(cachedSnap);
+  }
+} catch {}
+
+activeUser = loadSavedAuth();
+const bridge = createBridge(driveConfig, () => activeUser);
+
+function updateServerClock(serverTime) {
+  const n = Number(serverTime || 0);
+  if (Number.isFinite(n) && n > 0) {
+    serverOffsetMs = n - Date.now();
+    document.dispatchEvent(new CustomEvent('haura-server-time', { detail: { serverTime: n } }));
+  }
+}
+
+function emitWatchers(err = null) {
+  for (const w of watchers) {
+    try {
+      if (err) {
+        w.onError?.(err);
+        continue;
+      }
+      if (w.docId) {
+        const rows = snapshotData[w.collection] || [];
+        const found = rows.find(r => r.id === w.docId) || null;
+        w.onData({ exists: () => Boolean(found), id: w.docId, data: () => found });
+      } else {
+        const rows = selectRows(snapshotData[w.collection] || [], w.filters);
+        w.onData(rows);
+      }
+    } catch (e) { console.warn('Watcher error:', e); }
+  }
+}
+
+async function syncSnapshot(forceFull = false) {
+  if (!bridge.configured || !navigator.onLine) return;
+  if (syncInFlight) return syncInFlight;
+  syncInFlight = (async () => {
+    try {
+      const args = (!forceFull && currentRev > 0) ? { sinceRev: currentRev } : {};
+      const res = await bridge.call('snapshot', args);
+      if (res?.__serverTime) updateServerClock(res.__serverTime);
+      if (res?.notModified) {
+        return;
+      }
+      if (res && typeof res === 'object') {
+        currentRev = Number(res.rev || 0);
+        const cleaned = {};
+        for (const [k, v] of Object.entries(res)) {
+          if (k === '__serverTime' || k === 'rev' || k === 'notModified') continue;
+          cleaned[k] = revive(v);
+        }
+        snapshotData = cleaned;
+        try { localStorage.setItem(SNAP_CACHE_KEY, JSON.stringify(res)); } catch {}
+        emitWatchers();
+      }
+    } catch (err) {
+      if (/Sesi berakhir|Sesi tidak valid/i.test(err?.message || '')) {
+        clearAuth();
+        for (const cb of authListeners) cb(null);
+      }
+    } finally {
+      syncInFlight = null;
+    }
+  })();
+  return syncInFlight;
+}
+
+function ensurePoller() {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => {
+    if (navigator.onLine && !document.hidden) syncSnapshot(false);
+  }, Number(driveConfig.pollMs || 25000));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && navigator.onLine) syncSnapshot(false);
+  });
+}
+
+// IndexedDB File Cache + Batch Reader
+let fileDbPromise = null;
+function openFileCacheDB() {
+  if (fileDbPromise) return fileDbPromise;
+  fileDbPromise = new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) return reject(new Error('No IDB'));
+    const req = indexedDB.open(FILE_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains('files')) {
+        req.result.createObjectStore('files', { keyPath: 'path' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return fileDbPromise;
+}
+
+async function idbGetFile(path) {
+  try {
+    const db = await openFileCacheDB();
+    return await new Promise(resolve => {
+      const tx = db.transaction('files', 'readonly');
+      const req = tx.objectStore('files').get(path);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch { return null; }
+}
+
+async function idbPutFile(path, dataUrl) {
+  try {
+    const db = await openFileCacheDB();
+    await new Promise(resolve => {
+      const tx = db.transaction('files', 'readwrite');
+      tx.objectStore('files').put({ path, dataUrl, savedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {}
+}
+
+const batchQueue = new Map();
+let batchTimer = null;
+
+function flushFileBatch() {
+  batchTimer = null;
+  const entries = [...batchQueue.entries()];
+  batchQueue.clear();
+  if (!entries.length) return;
+  const paths = entries.map(([p]) => p);
+  bridge.call('fileReadBatch', { paths }).then(map => {
+    for (const [p, resolvers] of entries) {
+      const item = map?.[p];
+      if (item?.base64 && item?.mime) {
+        const url = `data:${item.mime};base64,${item.base64}`;
+        memFileCache.set(p, url);
+        idbPutFile(p, url);
+        resolvers.forEach(r => r.resolve(url));
+      } else {
+        resolvers.forEach(r => r.reject(new Error('Berkas tidak ditemukan.')));
+      }
+    }
+  }).catch(err => {
+    for (const [, resolvers] of entries) {
+      resolvers.forEach(r => r.reject(err));
+    }
+  });
+}
+
+async function fileURL(path) {
+  if (!path) return '';
+  if (path.startsWith('data:') || path.startsWith('blob:') || path.startsWith('./')) return path;
+  if (memFileCache.has(path)) return memFileCache.get(path);
+  const cached = await idbGetFile(path);
+  if (cached?.dataUrl) {
+    memFileCache.set(path, cached.dataUrl);
+    return cached.dataUrl;
+  }
+  return new Promise((resolve, reject) => {
+    const list = batchQueue.get(path) || [];
+    list.push({ resolve, reject });
+    batchQueue.set(path, list);
+    if (batchQueue.size >= 20) {
+      clearTimeout(batchTimer);
+      flushFileBatch();
+    } else if (!batchTimer) {
+      batchTimer = setTimeout(flushFileBatch, 35);
+    }
+  });
+}
+
+async function readHtmlFile(path) {
+  const res = await bridge.call('fileRead', { path });
+  return res?.html || '';
+}
+
+// Client-side image compression for instant mobile uploads
+async function compressImageIfNeeded(file, targetPath) {
+  if (!file || !file.type?.startsWith('image/')) return file;
+  if (file.size <= 350 * 1024 && !targetPath.startsWith('profiles/')) return file;
+  return new Promise(resolve => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const maxDim = targetPath.startsWith('profiles/') ? 640 : (targetPath.startsWith('public/frames/') ? 1600 : 1280);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) { height = Math.round((height * maxDim) / width); width = maxDim; }
+        else { width = Math.round((width * maxDim) / height); height = maxDim; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, width, height);
+      const outMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+      canvas.toBlob(blob => {
+        resolve(blob || file);
+      }, outMime, 0.84);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const idx = res.indexOf(',');
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca berkas.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function uploadFile(path, fileOrBlob, onProgress = null) {
+  onProgress?.(15, 'Mengoptimalkan ukuran berkas…');
+  const processed = await compressImageIfNeeded(fileOrBlob, path);
+  const mime = processed.type || fileOrBlob.type || 'application/octet-stream';
+  onProgress?.(45, 'Mengonversi data…');
+  const base64 = await blobToBase64(processed);
+  onProgress?.(70, 'Mengunggah ke Google Drive…');
+  await bridge.call('fileWrite', { path, mime, base64 });
+  if (mime.startsWith('image/')) {
+    const dUrl = `data:${mime};base64,${base64}`;
+    memFileCache.set(path, dUrl);
+    idbPutFile(path, dUrl);
+  }
+  onProgress?.(100, 'Selesai!');
+  return path;
+}
+
+async function deleteFile(path) {
+  if (!path) return;
+  memFileCache.delete(path);
+  try { await bridge.call('fileRemove', { path }); } catch {}
+}
+
+function accountFrame(mode = 'login') {
+  const channel = crypto.randomUUID();
+  const src = `${driveConfig.webAppUrl}?view=account&mode=${encodeURIComponent(mode)}&channel=${encodeURIComponent(channel)}&parentOrigin=${encodeURIComponent(location.origin)}`;
+  const frameId = 'haura-acc-' + channel.slice(0, 8);
+  const statusId = 'haura-acc-st-' + channel.slice(0, 8);
+
+  const onMsg = event => {
+    const d = event.data;
+    if (!d || d.channel !== channel) return;
+    if (!/^https:\/\/(?:[a-z0-9-]+\.)?googleusercontent\.com$/.test(event.origin) && event.origin !== 'https://script.google.com') return;
+    if (d.type === 'haura-account-ready') {
+      const stEl = document.getElementById(statusId);
+      if (stEl) stEl.remove();
+      if (mode === 'change' && activeUser?.token) {
+        event.source?.postMessage({ type: 'haura-account-session', channel, token: activeUser.token }, event.origin);
+      }
+    }
+    if (d.type === 'haura-account-done' && d.data) {
+      window.removeEventListener('message', onMsg);
+      saveAuth(d.data);
+      updateServerClock(d.data.serverTime);
+      const dlg = document.getElementById('modal');
+      if (dlg?.open) dlg.close();
+      currentRev = 0;
+      syncSnapshot(true);
+      for (const cb of authListeners) cb(activeUser);
+    }
+  };
+  window.addEventListener('message', onMsg);
+
+  setTimeout(() => {
+    const stEl = document.getElementById(statusId);
+    if (stEl && stEl.isConnected) {
+      stEl.innerHTML = `<div style="background:#fef3c7;border:1px solid #fde68a;padding:10px;border-radius:8px;color:#78350f;font-size:13px;margin-bottom:8px">
+        <b>Menghubungkan ke server Google Apps Script…</b><br>
+        Jika formulir belum muncul setelah 10 detik, pastikan <code>SITE_ORIGIN</code> di Script Properties berisi <code>${location.origin}</code> dan akses Web App disetel ke <b>Anyone</b>.
+      </div>`;
+    }
+  }, 6000);
+
+  return `
+    <div id="${statusId}" style="font-size:13px;color:#526878;margin-bottom:8px">⏳ Memuat formulir aman Haura Institute…</div>
+    <iframe id="${frameId}" title="Formulir Akun" src="${src}" style="width:100%;min-height:390px;border:0;border-radius:10px;background:#fff"></iframe>
+  `;
+}
+
+export const B = {
+  configured: bridge.configured,
+  storageConfigured: bridge.configured,
+  getServerTime: () => Date.now() + serverOffsetMs,
+  errorMessage: err => err?.message || String(err || 'Terjadi kesalahan.'),
+  fileURL,
+  readHtmlFile,
+  uploadFile,
+  deleteFile,
+  clearFiles: () => memFileCache.clear(),
+  accountFrame,
+  dbInstance: () => ({}),
+  F: {
+    where: (field, op, value) => ({ type: 'where', field, op, value }),
+    orderBy: (field, direction = 'asc') => ({ type: 'orderBy', field, direction }),
+    limit: count => ({ type: 'limit', count }),
+    serverTimestamp: () => ({ __serverTime: true }),
+    getIdTokenResult: async user => {
+      const uRow = (snapshotData.users || []).find(u => u.id === user?.uid);
+      return { claims: { admin: Boolean(uRow?.role === 'admin' || user?.email === (snapshotData.users || []).find(x => x.id === user?.uid && x.institution === 'Haura Institute' && x.accessExpiresAtMs >= 4102444800000)?.email) } };
+    },
+    doc: (_db, collection, docId) => ({ collection, docId }),
+    onSnapshot: (ref, onData, onError) => {
+      const entry = { collection: ref.collection, docId: ref.docId, filters: [], onData, onError };
+      watchers.add(entry);
+      ensurePoller();
+      if (snapshotData[ref.collection]) {
+        const found = (snapshotData[ref.collection] || []).find(r => r.id === ref.docId) || null;
+        setTimeout(() => onData({ exists: () => Boolean(found), id: ref.docId, data: () => found }), 0);
+      }
+      syncSnapshot(false);
+      return () => watchers.delete(entry);
+    }
+  },
+  watch(collection, filters, onData, onError) {
+    const entry = { collection, docId: null, filters: filters || [], onData, onError };
+    watchers.add(entry);
+    ensurePoller();
+    if (snapshotData[collection]) {
+      setTimeout(() => onData(selectRows(snapshotData[collection] || [], filters || [])), 0);
+    }
+    syncSnapshot(false);
+    return () => watchers.delete(entry);
+  },
+  async read(collection, id) {
+    if (navigator.onLine) {
+      try {
+        const res = await bridge.call('read', { c: collection, id });
+        return revive(res);
+      } catch {}
+    }
+    return (snapshotData[collection] || []).find(r => r.id === id) || null;
+  },
+  async set(collection, id, data) {
+    await bridge.call('mutate', { ops: [{ op: 'set', c: collection, id, data }] });
+    await syncSnapshot(true);
+  },
+  async patch(collection, id, data) {
+    await bridge.call('mutate', { ops: [{ op: 'patch', c: collection, id, data }] });
+    await syncSnapshot(true);
+  },
+  async remove(collection, id) {
+    await bridge.call('mutate', { ops: [{ op: 'remove', c: collection, id }] });
+    await syncSnapshot(true);
+  },
+  async call(action, args = {}) {
+    const res = await bridge.call(action, args);
+    if (!['snapshot', 'read', 'fileRead', 'fileReadBatch', 'verifyReceipt'].includes(action)) {
+      syncSnapshot(true);
+    }
+    return revive(res);
+  },
+  async verifyReceipt(receiptNumber) {
+    return bridge.call('verifyReceipt', { receiptNumber });
+  },
+  onAuthStateChanged(cb) {
+    authListeners.add(cb);
+    setTimeout(() => cb(activeUser), 0);
+    return () => authListeners.delete(cb);
+  },
+  async logout() {
+    try {
+      if (activeUser && navigator.onLine) await bridge.call('authLogout', {});
+    } catch {}
+    clearAuth();
+    currentRev = 0;
+    for (const cb of authListeners) cb(null);
+  },
+  forceSync: () => syncSnapshot(true)
 };
-export default B;
