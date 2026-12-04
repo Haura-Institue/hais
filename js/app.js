@@ -375,8 +375,19 @@ function setBuffering(active, text = 'Sedang memproses data, mohon tunggu…') {
   box.style.display = active ? 'flex' : 'none';
 }
 function fail(error){ console.error(error); toast(B?.errorMessage(error)||error.message||'Terjadi kesalahan.'); }
-function modal(title,body){ $('#modal-title').textContent=title; $('#modal-body').innerHTML=body; if(!$('#modal').open) $('#modal').showModal(); hydrate(); }
-function close(){ $('#modal').close(); $('#modal-body').innerHTML=''; }
+function modal(title,body){
+  const m=$('#modal'), t=$('#modal-title'), b=$('#modal-body');
+  if(!m||!t||!b)return;
+  t.textContent=title;
+  if(body instanceof Node){b.replaceChildren(body);}else{b.innerHTML=String(body??'');}
+  if(!m.open)m.showModal();
+  hydrate();
+}
+function close(){
+  const m=$('#modal'), b=$('#modal-body');
+  if(m?.open)m.close();
+  if(b)b.innerHTML='';
+}
 function field(label,name,type='text',value='',extra=''){return `<div class="field"><label for="${esc(name)}">${label}</label><input id="${esc(name)}" name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}></div>`;}
 function area(label,name,value='',extra=''){return `<div class="field"><label for="${esc(name)}">${label}</label><textarea id="${esc(name)}" name="${esc(name)}" ${extra}>${esc(value)}</textarea></div>`;}
 const submit = (text='Simpan',klass='') => `<button class="button ${klass}" type="submit">${text}</button>`;
@@ -736,13 +747,106 @@ function showReceiptVerificationResult(r){
   `);
 }
 
-function openReceiptCheckModal(){
+function renderCertVerificationCard(rec){
+  return `
+    <div style="background:#ecfdf5;border:2px solid #059669;border-radius:12px;padding:16px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+        <span style="background:#059669;color:#fff;font-weight:800;padding:4px 10px;border-radius:999px;font-size:12px">✓ TERVERIFIKASI ASLI</span>
+        <b style="color:#065f46;font-size:15px">HAURA INSTITUTE</b>
+      </div>
+      <p style="margin:0 0 10px;color:#064e3b;font-size:14px;line-height:1.5">
+        <b>Pernyataan Resmi Haura Institute:</b> Sertifikat digital ini adalah <b>BENAR, SAH, dan tercatat resmi</b> dalam pangkalan data Haura Institute dengan rincian sebagai berikut:
+      </p>
+      <table style="width:100%;font-size:13px;border-collapse:collapse;background:#fff;border-radius:8px;overflow:hidden">
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #d1fae5;color:#475569;width:38%">Nomor Sertifikat</td><td style="padding:7px 10px;border-bottom:1px solid #d1fae5"><b>${esc(rec.serial)}</b></td></tr>
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #d1fae5;color:#475569">Nama Pemilik</td><td style="padding:7px 10px;border-bottom:1px solid #d1fae5"><b>${esc(rec.name)}</b></td></tr>
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #d1fae5;color:#475569">Instansi</td><td style="padding:7px 10px;border-bottom:1px solid #d1fae5">${esc(rec.institution||'-')}</td></tr>
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #d1fae5;color:#475569">Program Pelatihan</td><td style="padding:7px 10px;border-bottom:1px solid #d1fae5"><b>${esc(rec.course)}</b></td></tr>
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #d1fae5;color:#475569">Predikat</td><td style="padding:7px 10px;border-bottom:1px solid #d1fae5"><b>${esc(rec.predicate||'Memuaskan')}</b></td></tr>
+        <tr><td style="padding:7px 10px;color:#475569">Tanggal Terbit</td><td style="padding:7px 10px">${esc(rec.issuedDate||'-')}</td></tr>
+      </table>
+    </div>
+    ${rec.backContent?`
+      <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:12px;font-size:13px">
+        <b style="color:#082740;display:block;margin-bottom:6px">${esc(rec.backTitle||'Kompetensi Lulusan')}:</b>
+        <div style="white-space:pre-line;line-height:1.5;color:#1e293b">${esc(rec.backContent)}</div>
+      </div>
+    `:''}
+    ${rec.imagePath?`
+      <div style="text-align:center;margin-bottom:10px">
+        <p style="font-size:13px;font-weight:700;margin:0 0 8px">Halaman Depan Sertifikat Digital Resmi:</p>
+        <img src="./assets/logo.png" data-file="${esc(rec.imagePath)}" alt="Sertifikat ${esc(rec.name)}" style="width:100%;border-radius:10px;border:1px solid #cbd5e1;box-shadow:0 4px 12px rgba(0,0,0,.08)">
+      </div>
+    `:''}
+    ${rec.backImagePath?`
+      <div style="text-align:center">
+        <p style="font-size:13px;font-weight:700;margin:0 0 8px">Halaman Belakang (Kompetensi Lulusan):</p>
+        <img src="./assets/logo.png" data-file="${esc(rec.backImagePath)}" alt="Kompetensi ${esc(rec.name)}" style="width:100%;border-radius:10px;border:1px solid #cbd5e1;box-shadow:0 4px 12px rgba(0,0,0,.08)">
+      </div>
+    `:''}
+  `;
+}
+
+async function openCertCheckModal(){
+  await ensureBackendReady();
+  ready();
+  modal('Cek Orisinalitas Sertifikat Haura Institute',`
+    <p style="font-size:13.5px;color:#475569;margin-top:0">Masukkan nomor seri sertifikat yang tertera pada dokumen atau hasil pemindaian QR Code.</p>
+    <form data-form="verify-cert-form">
+      ${field('Nomor Seri Sertifikat','serial','text','','required placeholder="Contoh: HI/2026/0001"')}
+      ${submit('Periksa Sertifikat','green')}
+    </form>
+  `);
+}
+
+async function openReceiptCheckModal(){
+  await ensureBackendReady();
   ready();
   modal('Cek Keaslian Kuitansi Haura Institute',`
+    <p style="font-size:13.5px;color:#475569;margin-top:0">Masukkan nomor seri kuitansi resmi yang diterbitkan oleh sistem Haura Institute.</p>
     <form data-form="verify-receipt-form">
       ${field('Masukkan Nomor Seri Kuitansi','receiptNumber','text','','required placeholder="Contoh: KWT/HI/202611/0001"')}
       ${submit('Periksa Kuitansi','green')}
     </form>
+  `);
+}
+
+function openPrivacyModal(){
+  modal('Ketentuan Layanan & Privasi',`
+    <div style="font-size:13.5px;line-height:1.65;color:#1e293b">
+      <p><b>1. Penggunaan Portal Haura Institute</b><br>Portal ini dikelola oleh <b>Haura Institute — Center of Medical Excellence</b> untuk layanan pelatihan keperawatan, buku digital interaktif, evaluasi kompetensi, konsultasi klinis SBAR, dan pendampingan Praktik Mandiri Keperawatan (PMK).</p>
+      <p><b>2. Perlindungan Data Peserta & Dokumen</b><br>Data biodata, nomor STR/NIRA, foto peserta, bukti pembayaran, serta arsip sertifikat disimpan pada penyimpanan cloud terenkripsi (Google Drive & Google Workspace) dan hanya digunakan untuk keperluan administrasi akademik serta penerbitan dokumen resmi.</p>
+      <p><b>3. Keabsahan Sertifikat & Kuitansi Digital</b><br>Setiap sertifikat dan kuitansi yang diterbitkan dilengkapi nomor seri unik dan kode verifikasi QR yang dapat diperiksa keasliannya secara terbuka melalui portal ini.</p>
+      <p><b>4. Penyimpanan Offline Lokal</b><br>Buku digital yang diunduh untuk mode offline disimpan secara lokal pada peramban perangkat Anda dan terikat pada akun peserta aktif.</p>
+    </div>
+  `);
+}
+
+function openInstallHelpModal(){
+  modal('Panduan Instalasi Aplikasi (PWA)',`
+    <div style="font-size:13.5px;line-height:1.65;color:#1e293b">
+      <p>Portal <b>Haura Institute</b> dapat dipasang langsung ke layar utama ponsel atau komputer Anda seperti aplikasi native:</p>
+      <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:10px">
+        <b>Android (Google Chrome / Edge):</b>
+        <ol style="margin:6px 0 0;padding-left:18px">
+          <li>Ketuk ikon menu <b>⋮</b> di pojok kanan atas browser.</li>
+          <li>Pilih <b>Tambahkan ke Layar utama</b> atau <b>Instal aplikasi</b>.</li>
+          <li>Konfirmasi dengan menekan <b>Instal</b>.</li>
+        </ol>
+      </div>
+      <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:10px">
+        <b>iPhone / iPad (Safari):</b>
+        <ol style="margin:6px 0 0;padding-left:18px">
+          <li>Ketuk tombol <b>Bagikan (Share)</b> di bilah bawah Safari.</li>
+          <li>Gulir ke bawah dan pilih <b>Tambah ke Layar Utama (Add to Home Screen)</b>.</li>
+          <li>Ketuk <b>Tambah</b> di pojok kanan atas.</li>
+        </ol>
+      </div>
+      <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px">
+        <b>Komputer / Laptop (Chrome / Edge):</b>
+        <p style="margin:6px 0 0">Klik ikon <b>Instal (+)</b> di sisi kanan bilah alamat URL browser Anda.</p>
+      </div>
+    </div>
   `);
 }
 
@@ -845,7 +949,8 @@ function renderPublicCharity(){
   `;
 }
 
-function openCharityModal(){
+async function openCharityModal(){
+  await ensureBackendReady();
   ready();
   const ch = state.cms.charity || {};
   modal(ch.title || 'Celengan Amal Haura Institute',`
@@ -1331,13 +1436,15 @@ function openOfflinePasswordModal(){
   `);
 }
 
-function loginForm(){
+async function loginForm(){
   if(isOffline()) return offlineLoginForm();
+  await ensureBackendReady();
   ready();
   modal('Masuk Portal',B.accountFrame('login'));
 }
-function registerForm(){
+async function registerForm(){
   if(isOffline()) throw new Error('Pendaftaran peserta baru memerlukan koneksi internet.');
+  await ensureBackendReady();
   ready();
   modal('Pendaftaran Peserta',B.accountFrame('register'));
 }
@@ -4420,11 +4527,25 @@ document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-action]');if(!button)return;
   const action=button.dataset.action,id=button.dataset.id;
   try{
-    if(action==='login')return loginForm();
-    if(action==='register')return registerForm();
+    if(action==='login')return await loginForm();
+    if(action==='register')return await registerForm();
+    if(action==='close-modal')return close();
     if(action==='offline-pass')return openOfflinePasswordModal();
-    if(action==='open-receipt-check')return openReceiptCheckModal();
-    if(action==='open-charity')return openCharityModal();
+    if(action==='verify-cert-modal')return await openCertCheckModal();
+    if(action==='verify-receipt-modal'||action==='open-receipt-check')return await openReceiptCheckModal();
+    if(action==='open-charity')return await openCharityModal();
+    if(action==='privacy')return openPrivacyModal();
+    if(action==='install-help')return openInstallHelpModal();
+    if(action==='banner-prev'){
+      const banners=Array.isArray(state.cms.banners)?state.cms.banners.filter(b=>b&&b.imagePath):[];
+      if(banners.length){bannerIdx=(bannerIdx-1+banners.length)%banners.length;renderTopBannerSlider();}
+      return;
+    }
+    if(action==='banner-next'){
+      const banners=Array.isArray(state.cms.banners)?state.cms.banners.filter(b=>b&&b.imagePath):[];
+      if(banners.length){bannerIdx=(bannerIdx+1)%banners.length;renderTopBannerSlider();}
+      return;
+    }
     if(action==='banner-goto'){
       bannerIdx=Number(button.dataset.idx||0);
       renderTopBannerSlider();
@@ -4710,7 +4831,18 @@ document.addEventListener('click',async event=>{
       openEbookReader({...book,_htmlContent:html});
       return;
     }
-    if(action==='close-ebook-reader'){closeEbookReader();return;}
+    if(action==='close-ebook'||action==='close-ebook-reader'){closeEbookReader();return;}
+    if(action==='toggle-fullscreen-ebook'){
+      const overlay=$('#ebook-reader');
+      if(document.fullscreenElement){document.exitFullscreen().catch(()=>{});}
+      else if(overlay?.requestFullscreen){overlay.requestFullscreen().catch(()=>{});}
+      return;
+    }
+    if(action==='order-physical-from-reader'){
+      if(!activeReaderBookId)throw new Error('Data buku tidak ditemukan.');
+      closeEbookReader();
+      return openOrderPhysicalBookModal(activeReaderBookId);
+    }
     if(action==='open-distribute-ebook'){adminOnly();return openDistributeEbookModal(id);}
     if(action==='open-distribute-selected-ebook'){
       adminOnly();
@@ -5127,7 +5259,29 @@ document.addEventListener('submit',async event=>{
       toast('Password Offline berhasil disimpan untuk perangkat ini.');
       return;
     }
+    if(kind==='verify-cert-form'){
+      await ensureBackendReady();
+      ready();
+      const serial=String(fd.get('serial')||'').trim();
+      if(!serial)throw new Error('Masukkan nomor seri sertifikat.');
+      let idx=state.cms?.certIndex||{};
+      let rec=idx[serial]||Object.values(idx).find(x=>String(x.serial||'').toLowerCase()===serial.toLowerCase());
+      if(!rec && B?.readCMS){
+        try{
+          const freshCms=await B.readCMS();
+          if(freshCms){
+            state.cms={...state.cms,...freshCms};
+            idx=state.cms?.certIndex||{};
+            rec=idx[serial]||Object.values(idx).find(x=>String(x.serial||'').toLowerCase()===serial.toLowerCase());
+          }
+        }catch{}
+      }
+      if(!rec)throw new Error('Nomor seri sertifikat tidak ditemukan dalam pangkalan data Haura Institute.');
+      modal('Verifikasi Orisinalitas Sertifikat',renderCertVerificationCard(rec));
+      return;
+    }
     if(kind==='verify-receipt-form'){
+      await ensureBackendReady();
       ready();
       const code=String(fd.get('receiptNumber')||'').trim();
       if(!code)throw new Error('Masukkan nomor seri kuitansi.');
@@ -6086,24 +6240,40 @@ document.addEventListener('submit',async event=>{
 });
 
 /* ============================================================================
-12. INISIALISASI APLIKASI & DETEKSI STATUS KONEKSI (ONLINE / OFFLINE)
+12. INISIALISASI APLIKASI (GOOGLE DRIVE / APPS SCRIPT BACKEND & OFFLINE MODE)
    ============================================================================ */
 let backendInitialized = false;
 let backendInitPromise = null;
+
+async function ensureBackendReady(){
+  if(isOffline()) return false;
+  if(backendInitialized && B?.configured) return true;
+  return await initBackend();
+}
 
 async function initBackend(){
   if(backendInitialized && B?.configured) return true;
   if(backendInitPromise) return backendInitPromise;
   backendInitPromise = (async()=>{
     let backend=null;
-    try{backend=await import('./firebase.js');}catch{}
+    const candidates=['./gdrive.js','./drive.js','./backend.js','./gas.js','./firebase.js'];
+    for(const modPath of candidates){
+      try{
+        const m=await import(modPath);
+        if(m?.default){backend=m;break;}
+      }catch{}
+    }
     B=backend?.default||null;
+    const setupNotice=$('#setup-status');
     if(!B?.configured){
-      $('#hero-title').textContent='Konfigurasi server belum diisi';
-      $('#hero-description').textContent='Isi konfigurasi backend terlebih dahulu sebelum menjalankan portal.';
+      if(setupNotice){
+        setupNotice.hidden=false;
+        setupNotice.textContent='Konfigurasi Google Drive / Apps Script backend belum aktif. Periksa URL Web App pada modul konfigurasi.';
+      }
       publicRender();navRender();
       return false;
     }
+    if(setupNotice)setupNotice.hidden=true;
     try{
       const cms=await B.readCMS();
       if(cms){
@@ -6136,9 +6306,9 @@ async function initBackend(){
 
 async function syncNetworkState(){
   const offline = isOffline();
+  const badge=$('#network-status') || $('#network-status-pill');
   if(offline){
-    const badge=$('#network-status-pill');
-    if(badge){badge.hidden=false;badge.textContent='Mode Offline (Buku Digital)';}
+    if(badge){badge.hidden=false;badge.textContent='Mode Offline aktif (Login & Buku Digital).';}
     if(!me){
       const saved=OfflineAuth.getActiveAccount();
       if(saved){
@@ -6162,7 +6332,6 @@ async function syncNetworkState(){
     return;
   }
 
-  const badge=$('#network-status-pill');
   if(badge)badge.hidden=true;
   resetRenderHashes();
   const ok = await initBackend();
@@ -6174,7 +6343,7 @@ async function syncNetworkState(){
         if(cms._serverTime)recordTrustedTime(cms._serverTime);
       }
     }catch{}
-    if(B.F.currentUser){
+    if(B.F?.currentUser){
       await handleSession(B.F.currentUser);
       return;
     }
@@ -6193,23 +6362,25 @@ window.addEventListener('offline', () => {
   syncNetworkState();
 });
 
-$('#modal-close').onclick=close;
-$('#modal').addEventListener('click',event=>{if(event.target===$('#modal'))close();});
+const modalCloseEl=$('#modal-close');
+if(modalCloseEl)modalCloseEl.onclick=close;
+const modalDialogEl=$('#modal');
+if(modalDialogEl)modalDialogEl.addEventListener('click',event=>{if(event.target===modalDialogEl)close();});
 
-document.addEventListener('DOMContentLoaded',async()=>{
-  installHelp();
+async function bootApp(){
+  try{installHelp();}catch{}
   await openOfflineDB().catch(()=>{});
   await refreshOfflineBookIndex();
 
+  publicRender();
+  navRender();
+
   if(isOffline()){
-    const badge=$('#network-status-pill');
-    if(badge){badge.hidden=false;badge.textContent='Mode Offline (Buku Digital)';}
+    const badge=$('#network-status') || $('#network-status-pill');
+    if(badge){badge.hidden=false;badge.textContent='Mode Offline aktif (Login & Buku Digital).';}
     const saved=OfflineAuth.getActiveAccount();
     if(saved){
       await enterOfflineSession(saved);
-    }else{
-      publicRender();
-      navRender();
     }
     return;
   }
@@ -6219,4 +6390,10 @@ document.addEventListener('DOMContentLoaded',async()=>{
   publicRender();
   navRender();
   checkPublicVerification();
-});
+}
+
+if(document.readyState==='loading'){
+  document.addEventListener('DOMContentLoaded',bootApp);
+}else{
+  bootApp();
+}
