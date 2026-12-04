@@ -451,26 +451,19 @@ function resolveParticipantScoreAndPredicate(enr, cert=null){
     (!enr.programId || s.programId === enr.programId)
   );
   let rawScore = null;
-  const hasEnrScore = enr && enr.score !== null && enr.score !== undefined && enr.score !== '';
-  const hasSubScore = sub && sub.score !== null && sub.score !== undefined && sub.score !== '';
-  const hasCertScore = cert && cert.score !== null && cert.score !== undefined && cert.score !== '';
-
-  if(enr?.manualGradeOverride && hasEnrScore){
-    rawScore = Number(enr.score);
-  }else if(hasEnrScore){
-    rawScore = Number(enr.score);
-  }else if(hasSubScore){
+  if(sub && sub.score !== null && sub.score !== undefined && sub.score !== ''){
     rawScore = Number(sub.score);
-  }else if(hasCertScore){
+  }else if(enr && enr.score !== null && enr.score !== undefined && enr.score !== ''){
+    rawScore = Number(enr.score);
+  }else if(cert && cert.score !== null && cert.score !== undefined && cert.score !== ''){
     rawScore = Number(cert.score);
   }
-
   const hasScore = rawScore !== null && Number.isFinite(rawScore);
   const autoPred = hasScore ? computeAutoPredicate(rawScore) : (enr?.predicate || cert?.predicate || '');
   return {
     score: hasScore ? rawScore : null,
     predicate: autoPred,
-    fromDigitalEval: Boolean(sub && !enr?.manualGradeOverride)
+    fromDigitalEval: Boolean(sub)
   };
 }
 
@@ -1783,10 +1776,7 @@ function renderEvaluationsAdmin(prefillMeta=null){
   const filterBatchOpts=`<option value="ALL">Semua Angkatan</option>`+batches.filter(b=>b!=='ALL').map(b=>`<option value="${esc(b)}" ${evalFilterBatch===b?'selected':''}>${esc(b)}</option>`).join('');
 
   $('#portal-content').innerHTML=`
-    <div class="row spread" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px">
-      <h2 style="margin:0">Evaluasi Digital (Berbasis Angkatan & Kunci Jawaban)</h2>
-      <button type="button" class="button small" style="background:#0d9488" data-action="open-batch-grade">📊 Input Nilai (Per Angkatan / Per Orang)</button>
-    </div>
+    <h2>Evaluasi Digital (Berbasis Angkatan & Kunci Jawaban)</h2>
     <p class="muted">Buat soal pilihan ganda beserta kunci jawaban dan batas waktu. Aktifkan per angkatan agar peserta dapat mengerjakan dan mendapatkan nilai + predikat otomatis.</p>
 
     <form id="eval-builder-form" data-form="save-evaluation-exam" class="card" style="margin-bottom:24px">
@@ -2841,12 +2831,6 @@ function updateCertSelectionBadge(){
     badge.style.background=count>CERT_PDF_CHUNK_SIZE?'#fef3c7':'#e6efeb';
     badge.style.color=count>CERT_PDF_CHUNK_SIZE?'#92400e':'#126744';
   }
-  const submitBtn=$('#certificate-form button[type="submit"]');
-  if(submitBtn){
-    submitBtn.textContent=count>1
-      ? `Terbitkan & Cetak PDF Kolektif (${count} Peserta)`
-      : 'Terbitkan & Cetak PDF Terpilih';
-  }
   const warn=$('#cert-chunk-notice');
   if(warn)warn.hidden=count<=CERT_PDF_CHUNK_SIZE;
 }
@@ -2888,20 +2872,13 @@ function syncCertConfigFormToGenerator(cfgForm){
 
 function renderCertificateEditor(){
   const paidEnrollments=state.enrollments.filter(e=>HauraFinance.isPaidFull(e));
-  const unpaidEnrollments=state.enrollments.filter(e=>!HauraFinance.isPaidFull(e)&&!HauraFinance.isLegacyFree(e));
-  const batches=[...new Set(state.users.map(u=>String(u.batch||'').trim()).filter(Boolean))];
+  const batches=[...new Set(state.users.map(u=>u.batch).filter(Boolean))];
   const filteredPaid=paidEnrollments.filter(e=>{
     const u=state.users.find(x=>x.id===e.userId);
     if(certFilterProg!=='ALL' && e.programId!==certFilterProg)return false;
-    if(certFilterBatch!=='ALL' && String(u?.batch||'').trim()!==certFilterBatch)return false;
+    if(certFilterBatch!=='ALL' && (u?.batch||'')!==certFilterBatch)return false;
     return true;
   });
-  const filteredUnpaidCount=unpaidEnrollments.filter(e=>{
-    const u=state.users.find(x=>x.id===e.userId);
-    if(certFilterProg!=='ALL' && e.programId!==certFilterProg)return false;
-    if(certFilterBatch!=='ALL' && String(u?.batch||'').trim()!==certFilterBatch)return false;
-    return true;
-  }).length;
 
   const cfg=state.cms?.certConfig||{};
   const actionCodes=cfg.actionCodes||{};
@@ -2921,14 +2898,7 @@ function renderCertificateEditor(){
   const progFilterOpts=`<option value="ALL">Semua Program</option>`+
     state.programs.map(p=>`<option value="${esc(p.id)}" ${certFilterProg===p.id?'selected':''}>${esc(p.title)}</option>`).join('');
   const batchOpts=`<option value="ALL">Semua Angkatan / Kelas</option>`+
-    batches.map(b=>{
-      const cnt=paidEnrollments.filter(e=>{
-        const u=state.users.find(x=>x.id===e.userId);
-        if(certFilterProg!=='ALL' && e.programId!==certFilterProg)return false;
-        return String(u?.batch||'').trim()===b;
-      }).length;
-      return `<option value="${esc(b)}" ${certFilterBatch===b?'selected':''}>${esc(b)} (${cnt} Lunas)</option>`;
-    }).join('');
+    batches.map(b=>`<option value="${esc(b)}" ${certFilterBatch===b?'selected':''}>${esc(b)}</option>`).join('');
 
   const candidateRows=filteredPaid.length ? filteredPaid.map((e,idx)=>{
     const u=state.users.find(x=>x.id===e.userId);
@@ -2937,17 +2907,15 @@ function renderCertificateEditor(){
     const alreadyIssued=state.certificates.some(c=>c.enrollmentId===e.id);
     const scInfo=resolveParticipantScoreAndPredicate(e);
     const hasPhoto=Boolean(u?.photoPath);
-    const searchKey=`${u?.fullTitleName||''} ${u?.name||''} ${u?.institution||''} ${u?.batch||''} ${title}`.toLowerCase();
-    return `<div class="cert-candidate-row" data-search="${esc(searchKey)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap">
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:220px">
         <input type="checkbox" class="cert-pick" value="${esc(e.id)}" ${idx===0?'checked':''}>
         <div>
           <b>${esc(u?.fullTitleName||u?.name||e.userId)}</b> <small class="muted">(${esc(u?.batch||'Tanpa Angkatan')})</small><br>
-          <small>${esc(title)} · Nilai: <b>${scInfo.score!==null?esc(scInfo.score):'-'}</b> (${esc(scInfo.predicate||'Belum ada nilai')}${scInfo.fromDigitalEval?' · Otomatis App':''}) · <span style="color:${hasPhoto?'#087b4b':'#b45309'};font-weight:700">${hasPhoto?'Pas Foto 3×4 Siap':'Belum Ada Foto'}</span></small>
+          <small>${esc(title)} · Nilai: <b>${scInfo.score!==null?esc(scInfo.score):'-'}</b> (${esc(scInfo.predicate||'Belum ada nilai')}) · <span style="color:${hasPhoto?'#087b4b':'#b45309'};font-weight:700">${hasPhoto?'Pas Foto 3×4 Siap':'Belum Ada Foto'}</span></small>
         </div>
       </label>
-      <div class="row" style="gap:6px;flex-wrap:wrap">
-        <button type="button" class="button small" style="background:#0d9488" data-action="grade-enrollment" data-id="${esc(e.id)}">Nilai</button>
+      <div class="row" style="gap:6px">
         ${u?`<button type="button" class="button small ghost" style="border:1px solid #cbd5e1;color:#082740" data-action="admin-edit-biodata" data-id="${esc(u.id)}">Biodata / Foto</button>`:''}
         <span class="status ${alreadyIssued?'approved':'pending'}">${alreadyIssued?'Sudah Terbit':'Belum Terbit'}</span>
       </div>
@@ -2957,18 +2925,12 @@ function renderCertificateEditor(){
   const issuedFiltered=state.certificates.filter(c=>{
     const u=state.users.find(x=>x.id===c.userId);
     if(certFilterProg!=='ALL' && c.programId!==certFilterProg)return false;
-    if(certFilterBatch!=='ALL' && String(u?.batch||'').trim()!==certFilterBatch)return false;
+    if(certFilterBatch!=='ALL' && (u?.batch||'')!==certFilterBatch)return false;
     return true;
   });
 
   $('#portal-content').innerHTML=`
-    <div class="row spread" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">
-      <h2 style="margin:0">Generator & Cetak Sertifikat (Kolektif Angkatan, Bolak-Balik & QR Pojok Kiri)</h2>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
-        <button type="button" class="button small" style="background:#0d9488" data-action="open-batch-grade">📊 Input Nilai (Per Angkatan / Per Orang)</button>
-        <button type="button" class="button small green" data-action="open-admin-bulk-enroll">+ Daftarkan Peserta Pelatihan</button>
-      </div>
-    </div>
+    <h2>Generator & Cetak Sertifikat (Pas Foto 3×4, Logo Mitra, Bolak-Balik & Cetak Massal)</h2>
 
     <details class="card" style="margin-bottom:16px">
       <summary style="font-weight:700;cursor:pointer">Konfigurasi Sertifikat Terpadu (Mitra, Pas Foto 3×4, Penandatangan Kiri & Kanan, Stempel, Bolak-Balik & Multi-Kode)</summary>
@@ -3086,30 +3048,21 @@ function renderCertificateEditor(){
       </form>
     </details>
 
-    <div class="card" style="margin-bottom:16px;border-left:4px solid #087b4b">
-      <div style="font-weight:700;color:#082740;margin-bottom:8px">Pilih Peserta Penerbitan Sertifikat (Kolektif per Angkatan, Semua, atau Per Orang)</div>
+    <div class="card" style="margin-bottom:16px">
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:end">
         <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-prog">Filter Program</label><select id="cert-filter-prog">${progFilterOpts}</select></div>
-        <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-batch">Pilih Angkatan / Kelas (Kolektif)</label><select id="cert-filter-batch">${batchOpts}</select></div>
+        <div class="field" style="margin:0;flex:1;min-width:200px"><label for="cert-filter-batch">Filter Angkatan / Kelas</label><select id="cert-filter-batch">${batchOpts}</select></div>
         <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
           <span id="cert-selected-count" class="pill">Terpilih: ${filteredPaid.length?1:0} peserta</span>
-          <button type="button" class="button small" data-action="cert-select-all">✓ Pilih Kolektif (${filteredPaid.length})</button>
-          <button type="button" class="button small ghost" style="border:1px solid #cbd5e1;color:#082740" data-action="cert-unselect-all">Batal Pilih (Pilih Per Orang)</button>
-          <button type="button" class="button small green" data-action="direct-download-selected-certs">↓ Unduh PDF Tercentang</button>
+          <button type="button" class="button small" data-action="cert-select-all">Pilih Semua (${filteredPaid.length})</button>
+          <button type="button" class="button small ghost" data-action="cert-unselect-all">Batal Pilih</button>
+          <button type="button" class="button small green" data-action="direct-download-selected-certs">↓ Unduh PDF Peserta Tercentang</button>
         </div>
       </div>
-      <div style="margin-top:10px">
-        <input type="search" id="cert-search-user" placeholder="🔍 Cari nama, instansi, atau angkatan untuk mencentang per orang…" style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px">
-      </div>
-      ${filteredUnpaidCount>0 ? `
-        <div style="margin-top:8px;font-size:12.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:7px 10px;border-radius:8px">
-          Catatan: Terdapat <b>${filteredUnpaidCount} peserta</b> pada filter ini yang belum lunas sehingga belum tampil di daftar penerbitan sertifikat.
-        </div>
-      ` : ''}
       <div id="cert-chunk-notice" class="notice" style="border-radius:8px;margin-top:10px;font-size:12.5px" hidden>
         <b>Mode Cetak Massal (&gt; 50 Peserta):</b> Sistem mendukung cetak tanpa batas jumlah peserta dan otomatis membagi file unduhan per <b>50 sertifikat</b> per PDF agar ringan, cepat, dan tidak gagal di memori perangkat.
       </div>
-      <div style="max-height:260px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;margin-top:10px;background:#fff">
+      <div style="max-height:240px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;margin-top:10px;background:#fff">
         ${candidateRows}
       </div>
     </div>
@@ -3164,7 +3117,7 @@ function renderCertificateEditor(){
           ${area('Daftar Poin / Teks Kompetensi Lulusan (Halaman 2)','backContent',initialBackContent,'rows="5" maxlength="5000"')}
         </div>
 
-        ${submit(filteredPaid.length>1?'Terbitkan & Cetak PDF Kolektif':'Terbitkan & Cetak PDF Terpilih','green')}
+        ${submit('Terbitkan & Cetak PDF Terpilih','green')}
         <p><button class="button" type="button" data-action="preview-pdf">Unduh Preview PDF (Depan & Belakang)</button></p>
       </form>
       <div class="cert-scroll">
@@ -3341,30 +3294,25 @@ function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=n
     ? `<img src="${esc(certImages.stamp)}" alt="Stempel" style="position:absolute;left:50%;transform:translateX(-95%);top:6px;width:74px;height:74px;object-fit:contain;opacity:.84;pointer-events:none;z-index:2">`
     : '';
 
-  const hasLeftSigner=Boolean(leftSignerName || leftSignerTitle || certImages.left);
-
   const leftColHtml=`
-    <div class="cert-sign-col cert-sign-left" style="text-align:center">
+    <div class="cert-sign-col cert-sign-left">
       <div style="font-size:11px;color:#475569;margin-bottom:4px">&nbsp;</div>
       ${certImages.left?`<img class="sign-img" src="${esc(certImages.left)}" alt="Tanda tangan kiri">`:'<div class="signature-space"></div>'}
-      <b>${esc(leftSignerName)}</b>
-      <span>${esc(leftSignerTitle)}</span>
+      <b>${esc(leftSignerName||'________________________')}</b>
+      <span>${esc(leftSignerTitle||'')}</span>
     </div>
   `;
 
-  const qrBottomLeftHtml=`
-    <div class="cert-qr-corner" style="display:flex;align-items:center;gap:9px;text-align:left;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:6px 10px;flex-shrink:0">
-      <img src="${qrDataUrl}" alt="QR Verifikasi" style="width:68px;height:68px;border:1px solid #e2e8f0;padding:2px;background:#fff;border-radius:5px;display:block;flex-shrink:0">
-      <div style="line-height:1.32">
-        <div style="font-size:8px;font-weight:800;letter-spacing:.6px;color:#087b4b;text-transform:uppercase">Terverifikasi Digital</div>
-        <div style="font-size:8.5px;font-weight:700;color:#082740;margin-top:1px">Scan Cek Keaslian</div>
-        <div style="font-size:8px;color:#475569;margin-top:2px;max-width:132px;word-break:break-all">No. ${esc(serial)}</div>
-      </div>
+  const centerQrHtml=`
+    <div class="cert-qr-col">
+      <img src="${qrDataUrl}" alt="QR Verifikasi" style="width:76px;height:76px;border:1px solid #cbd5e1;padding:3px;background:#fff;border-radius:6px">
+      <div style="font-size:8.5px;font-weight:700;color:#082740;margin-top:3px">Scan Verifikasi</div>
+      <div style="font-size:8.5px;color:#475569;margin-top:1px;max-width:148px;word-break:break-all">No. ${esc(serial)}</div>
     </div>
   `;
 
   const rightColHtml=`
-    <div class="cert-sign-col cert-sign-right" style="text-align:center">
+    <div class="cert-sign-col cert-sign-right">
       <div style="font-size:11.5px;color:#1e293b;margin-bottom:4px">${esc(placeText)}, ${esc(issuedFmt)}</div>
       ${stampTag}
       ${certImages.right?`<img class="sign-img" src="${esc(certImages.right)}" alt="Tanda tangan kanan">`:'<div class="signature-space"></div>'}
@@ -3390,14 +3338,12 @@ function updateCertificate(overrideEnr=null, overrideSerial=null, overrideBack=n
       <div class="cert-predicate" style="display:inline-block;background:#f0fdf4;border:1px solid #86efac;color:#065f46;padding:4px 14px;border-radius:999px;font-size:12.5px;font-weight:700">Predikat: ${esc(predicateLabel)}${scoreInfo.score!==null?` (Nilai: ${esc(scoreInfo.score)})`:''}</div>
     </div>
     <div style="width:100%">
-      <div class="cert-bottom-grid" style="display:flex;justify-content:space-between;align-items:flex-end;gap:20px;width:100%;box-sizing:border-box">
-        <div style="display:flex;align-items:flex-end;gap:22px;flex:1;min-width:0">
-          ${qrBottomLeftHtml}
-          ${hasLeftSigner ? leftColHtml : ''}
-        </div>
+      <div class="cert-bottom-grid">
+        ${leftColHtml}
+        ${centerQrHtml}
         ${rightColHtml}
       </div>
-      <p class="cert-meta" style="margin:6px 0 0;font-size:10px;color:#64748b">No. ${esc(serial)} · ${esc(instName)}${partnerName?` × ${esc(partnerName)}`:''}</p>
+      <p class="cert-meta" style="margin:5px 0 0;font-size:10px;color:#64748b">No. ${esc(serial)} · ${esc(instName)}${partnerName?` × ${esc(partnerName)}`:''}</p>
     </div>
   `;
 
@@ -3829,11 +3775,7 @@ function renderFinanceAdmin(force=false){
   $('#portal-content').innerHTML=`
     <div class="row spread" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px">
       <h2 style="margin:0">Rekapitulasi Keuangan, Kuitansi & Langganan Akses</h2>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
-        <button type="button" class="button small green" data-action="open-admin-bulk-enroll">+ Daftarkan Peserta (Kolektif / Per Orang)</button>
-        <button type="button" class="button small" style="background:#0d9488" data-action="open-batch-grade">📊 Input Nilai Kolektif</button>
-        <button type="button" class="button small" data-action="open-receipt-check">🔍 Cek Keaslian Kuitansi</button>
-      </div>
+      <button type="button" class="button small" data-action="open-receipt-check">🔍 Cek Keaslian Kuitansi</button>
     </div>
 
     <div class="card" style="margin-bottom:18px;background:#f8fafc">
@@ -3963,193 +3905,6 @@ function openGradeModal(enrollmentId){
   `);
 }
 
-function openAdminBulkEnrollModal(defaultBatch=''){
-  adminOnly();
-  const activePrograms=state.programs.filter(p=>!p.archived);
-  if(!activePrograms.length)throw new Error('Belum ada program pelatihan aktif.');
-  const approvedUsers=state.users.filter(u=>u.status==='approved');
-  const batches=[...new Set(approvedUsers.map(u=>String(u.batch||'').trim()).filter(Boolean))];
-  const initialMode=defaultBatch?'batch':(batches.length?'batch':'users');
-
-  const progOpts=activePrograms.map(p=>{
-    const fee=HauraFinance.programFee(p);
-    return `<option value="${esc(p.id)}">${esc(p.title)} (${money(fee)})</option>`;
-  }).join('');
-
-  modal('Daftarkan Peserta ke Pelatihan (Kolektif / Per Orang)',`
-    <form data-form="admin-bulk-enroll">
-      <div class="field">
-        <label for="bulk-enr-program">Pilih Program Pelatihan / UKOM / PMK</label>
-        <select id="bulk-enr-program" name="programId" required>${progOpts}</select>
-      </div>
-
-      <div class="field">
-        <label for="bulk-enr-mode">Metode Pemilihan Peserta</label>
-        <select id="bulk-enr-mode" name="targetMode">
-          <option value="batch" ${initialMode==='batch'?'selected':''}>Kolektif Berdasarkan Angkatan / Kelas</option>
-          <option value="all" ${initialMode==='all'?'selected':''}>Semua Peserta Aktif (${approvedUsers.length} Orang)</option>
-          <option value="users" ${initialMode==='users'?'selected':''}>Pilih Per Orang (Multi-Centang)</option>
-        </select>
-      </div>
-
-      <div id="bulk-enr-box-batch" class="field" ${initialMode!=='batch'?'hidden':''}>
-        <label>Pilih Satu atau Beberapa Angkatan / Kelas</label>
-        ${batches.length ? `
-          <div style="max-height:170px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;padding:6px;background:#fff">
-            ${batches.map(b=>{
-              const cnt=approvedUsers.filter(u=>String(u.batch||'').trim()===b).length;
-              const checked=(defaultBatch && defaultBatch===b) || (!defaultBatch && batches.length===1);
-              return `<label style="display:flex;align-items:center;gap:8px;padding:6px;border-bottom:1px solid #f1f5f9;cursor:pointer;font-size:13.5px">
-                <input type="checkbox" class="bulk-enr-batch-pick" value="${esc(b)}" ${checked?'checked':''}>
-                <span><b>${esc(b)}</b> · <span class="pill" style="font-size:11px">${cnt} Peserta Aktif</span></span>
-              </label>`;
-            }).join('')}
-          </div>
-        ` : '<p class="muted" style="font-size:13px">Belum ada peserta yang diatur angkatannya. Silakan atur angkatan atau pilih mode "Pilih Per Orang".</p>'}
-      </div>
-
-      <div id="bulk-enr-box-users" class="field" ${initialMode!=='users'?'hidden':''}>
-        <div class="row spread" style="margin-bottom:6px;gap:6px;flex-wrap:wrap">
-          <label style="margin:0">Centang Peserta (${approvedUsers.length} Aktif)</label>
-          <div class="row" style="gap:6px">
-            <button type="button" class="button small" data-action="bulk-enr-select-all-users">Centang Semua</button>
-            <button type="button" class="button small ghost" data-action="bulk-enr-unselect-all-users">Batal</button>
-          </div>
-        </div>
-        <input type="search" id="bulk-enr-user-search" placeholder="🔍 Cari nama, instansi, atau angkatan…" style="width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:6px;font-size:13px">
-        <div style="max-height:210px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;padding:6px;background:#fff">
-          ${approvedUsers.map(u=>{
-            const sKey=`${u.fullTitleName||''} ${u.name||''} ${u.institution||''} ${u.batch||''}`.toLowerCase();
-            return `<label class="bulk-enr-user-row" data-search="${esc(sKey)}" style="display:flex;align-items:center;gap:8px;padding:6px;border-bottom:1px solid #f1f5f9;cursor:pointer;font-size:13px">
-              <input type="checkbox" class="bulk-enr-user-pick" value="${esc(u.id)}">
-              <span><b>${esc(u.fullTitleName||u.name||u.email)}</b> <small class="muted">(${esc(u.batch||'Tanpa Angkatan')} · ${esc(u.institution||'-')})</small></span>
-            </label>`;
-          }).join('')||empty('Belum ada peserta aktif.')}
-        </div>
-      </div>
-
-      <div class="field">
-        <label for="bulk-enr-pay-mode">Status Pembayaran Awal</label>
-        <select id="bulk-enr-pay-mode" name="payMode">
-          <option value="unpaid">Belum Bayar / Tagihan Menyusul (Rp 0)</option>
-          <option value="paid">Lunas Tunai / Cash (Otomatis Terbit Kuitansi & Buka Sertifikat)</option>
-          <option value="dp">DP / Cicilan Tunai (Cash)</option>
-        </select>
-      </div>
-
-      <div id="bulk-enr-dp-box" class="field" hidden>
-        ${field('Nominal DP Tunai per Peserta (Rp)','customDpAmount','number','100000','min="1000" step="1000"')}
-      </div>
-
-      ${field('Catatan Pendaftaran (opsional)','note','text','Didaftarkan oleh Admin','maxlength="200"')}
-      ${submit('Daftarkan Peserta Sekarang','green')}
-    </form>
-  `);
-}
-
-function buildBatchGradeTableHtml(programId, batchFilter){
-  const list=state.enrollments.filter(e=>{
-    if(HauraFinance.isLegacyFree(e))return false;
-    if(programId && programId!=='ALL' && e.programId!==programId)return false;
-    if(batchFilter && batchFilter!=='ALL'){
-      const u=state.users.find(x=>x.id===e.userId);
-      if(String(u?.batch||'').trim()!==batchFilter)return false;
-    }
-    return true;
-  });
-  if(!list.length){
-    return empty('Tidak ada peserta terdaftar pada kombinasi pelatihan & angkatan ini.');
-  }
-  return `
-    <div style="max-height:320px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;background:#fff">
-      <table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead>
-          <tr style="background:#f1f5f9;text-align:left;border-bottom:1px solid #cbd5e1">
-            <th style="padding:8px">Peserta & Angkatan</th>
-            <th style="padding:8px;width:95px">Nilai (0-100)</th>
-            <th style="padding:8px;width:140px">Predikat Otomatis</th>
-            <th style="padding:8px">Catatan</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${list.map(enr=>{
-            const u=state.users.find(x=>x.id===enr.userId);
-            const scInfo=resolveParticipantScoreAndPredicate(enr);
-            const valStr=scInfo.score!==null ? String(scInfo.score) : '';
-            const predStr=scInfo.score!==null ? computeAutoPredicate(scInfo.score) : '-';
-            const srcBadge=scInfo.fromDigitalEval
-              ? '<span class="pill" style="font-size:10px;background:#dcfce7;color:#166534">Evaluasi App</span>'
-              : (scInfo.score!==null ? '<span class="pill" style="font-size:10px;background:#e0f2fe;color:#075985">Manual</span>' : '<span class="muted" style="font-size:11px">Belum dinilai</span>');
-            return `<tr class="batch-grade-row" data-enr-id="${esc(enr.id)}" style="border-bottom:1px solid #f1f5f9">
-              <td style="padding:7px 8px">
-                <b>${esc(u?.fullTitleName||u?.name||enr.userId)}</b><br>
-                <small class="muted">${esc(u?.batch||'Tanpa Angkatan')} · ${esc(enr.programTitle||'')}</small> ${srcBadge}
-              </td>
-              <td style="padding:7px 8px">
-                <input type="number" class="batch-grade-score" min="0" max="100" step="0.5" value="${esc(valStr)}" placeholder="0-100" style="width:82px;padding:6px;border:1px solid #cbd5e1;border-radius:6px">
-              </td>
-              <td style="padding:7px 8px">
-                <span class="batch-grade-pred" style="font-weight:700;color:#087b4b">${esc(predStr)}</span>
-              </td>
-              <td style="padding:7px 8px">
-                <input type="text" class="batch-grade-note" value="${esc(enr.evaluationNote||'')}" maxlength="300" placeholder="Catatan opsional" style="width:100%;min-width:120px;padding:6px;border:1px solid #cbd5e1;border-radius:6px">
-              </td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
-
-function openBatchGradeModal(defaultProgramId='', defaultBatch=''){
-  adminOnly();
-  const batches=[...new Set(state.users.map(u=>String(u.batch||'').trim()).filter(Boolean))];
-  const initProg=defaultProgramId || (certFilterProg!=='ALL'?certFilterProg:'') || (financeFilterProgram!=='ALL'?financeFilterProgram:'') || state.programs[0]?.id || 'ALL';
-  const initBatch=defaultBatch || (certFilterBatch!=='ALL'?certFilterBatch:'ALL');
-
-  const progOpts=`<option value="ALL">Semua Program Pelatihan</option>`+
-    state.programs.map(p=>`<option value="${esc(p.id)}" ${initProg===p.id?'selected':''}>${esc(p.title)}</option>`).join('');
-  const batchOpts=`<option value="ALL">Semua Angkatan / Kelas</option>`+
-    batches.map(b=>`<option value="${esc(b)}" ${initBatch===b?'selected':''}>${esc(b)}</option>`).join('');
-
-  modal('Input Nilai Evaluasi (Per Angkatan / Per Orang)',`
-    <form data-form="save-batch-grades">
-      <div class="grid">
-        <div class="field">
-          <label for="bg-program">Program Pelatihan</label>
-          <select id="bg-program" name="programId">${progOpts}</select>
-        </div>
-        <div class="field">
-          <label for="bg-batch">Filter Angkatan / Kelas</label>
-          <select id="bg-batch" name="batch">${batchOpts}</select>
-        </div>
-      </div>
-
-      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;margin-bottom:12px">
-        <b style="font-size:13px;color:#065f46">Isi Nilai Seragam Satu Angkatan (Opsional — 1 Klik)</b>
-        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-top:6px">
-          <div class="field" style="margin:0;width:120px">
-            <label for="bg-uniform-score">Nilai (0-100)</label>
-            <input type="number" id="bg-uniform-score" min="0" max="100" step="0.5" value="85">
-          </div>
-          <div class="field" style="margin:0;flex:1;min-width:160px">
-            <label for="bg-uniform-note">Catatan Seragam</label>
-            <input type="text" id="bg-uniform-note" maxlength="300" placeholder="Mis. Lulus Evaluasi Praktik Klinis">
-          </div>
-          <button type="button" class="button small green" data-action="apply-uniform-batch-grade">Terapkan ke Semua di Tabel</button>
-        </div>
-      </div>
-
-      <div id="bg-table-container" style="margin-bottom:12px">
-        ${buildBatchGradeTableHtml(initProg, initBatch)}
-      </div>
-
-      ${submit('Simpan Semua Nilai Terisi','green')}
-    </form>
-  `);
-}
-
 function openReviewPaymentModal(enrollmentId,paymentId){
   const enr=state.enrollments.find(e=>e.id===enrollmentId);
   const pay=enr?.payments?.find(p=>p.id===paymentId);
@@ -4250,8 +4005,7 @@ function renderValidation(force=false){
   $('#portal-content').innerHTML=`
     <div class="row spread" style="flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">
       <h2 style="margin:0">Validasi Peserta & Manajemen Angkatan</h2>
-      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
-        <button type="button" class="button small green" data-action="open-admin-bulk-enroll">+ Daftarkan Peserta ke Pelatihan (Kolektif / Per Orang)</button>
+      <div class="row" style="gap:8px;align-items:center">
         <label for="val-batch-filter" style="font-size:13px;font-weight:700">Filter Angkatan:</label>
         <select id="val-batch-filter" style="min-width:190px">${batchFilterOpts}</select>
       </div>
@@ -4469,34 +4223,7 @@ function createRoom(roomId,peerName){
    ============================================================================ */
 document.addEventListener('pointerdown', markUserActivity, {passive:true});
 document.addEventListener('keydown', markUserActivity, {passive:true});
-document.addEventListener('input', e=>{
-  markUserActivity();
-  const target=e.target;
-  if(target?.id==='cert-search-user'){
-    const q=String(target.value||'').trim().toLowerCase();
-    document.querySelectorAll('.cert-candidate-row').forEach(row=>{
-      const hay=row.dataset.search||'';
-      row.hidden=Boolean(q && !hay.includes(q));
-    });
-    return;
-  }
-  if(target?.id==='bulk-enr-user-search'){
-    const q=String(target.value||'').trim().toLowerCase();
-    document.querySelectorAll('.bulk-enr-user-row').forEach(row=>{
-      const hay=row.dataset.search||'';
-      row.hidden=Boolean(q && !hay.includes(q));
-    });
-    return;
-  }
-  if(target?.classList?.contains('batch-grade-score')){
-    const row=target.closest('.batch-grade-row');
-    const predEl=row?.querySelector('.batch-grade-pred');
-    if(predEl){
-      const val=target.value;
-      predEl.textContent=val!=='' ? computeAutoPredicate(Number(val)) : '-';
-    }
-  }
-}, {passive:true});
+document.addEventListener('input', markUserActivity, {passive:true});
 document.addEventListener('change', e=>{
   markUserActivity();
   const target=e.target;
@@ -4613,23 +4340,6 @@ document.addEventListener('change', e=>{
   if(target?.name==='score'&&target.closest?.('[data-form="save-grade"]')){
     const predEl=$('#grade-pred');
     if(predEl)predEl.value=computeAutoPredicate(target.value);
-  }
-  if(target?.id==='bulk-enr-mode'){
-    const val=target.value;
-    if($('#bulk-enr-box-batch'))$('#bulk-enr-box-batch').hidden=val!=='batch';
-    if($('#bulk-enr-box-users'))$('#bulk-enr-box-users').hidden=val!=='users';
-    return;
-  }
-  if(target?.id==='bulk-enr-pay-mode'){
-    if($('#bulk-enr-dp-box'))$('#bulk-enr-dp-box').hidden=target.value!=='dp';
-    return;
-  }
-  if(target?.id==='bg-program' || target?.id==='bg-batch'){
-    const pVal=$('#bg-program')?.value||'ALL';
-    const bVal=$('#bg-batch')?.value||'ALL';
-    const box=$('#bg-table-container');
-    if(box)box.innerHTML=buildBatchGradeTableHtml(pVal, bVal);
-    return;
   }
 });
 
@@ -5083,40 +4793,8 @@ document.addEventListener('click',async event=>{
       toast('Nomor seri disinkronkan.');
       return;
     }
-    if(action==='open-admin-bulk-enroll'){
-      adminOnly();
-      return openAdminBulkEnrollModal(valFilterBatch!=='ALL'?valFilterBatch:'');
-    }
-    if(action==='bulk-enr-select-all-users'){
-      document.querySelectorAll('.bulk-enr-user-row:not([hidden]) .bulk-enr-user-pick').forEach(c=>c.checked=true);
-      return;
-    }
-    if(action==='bulk-enr-unselect-all-users'){
-      document.querySelectorAll('.bulk-enr-user-pick').forEach(c=>c.checked=false);
-      return;
-    }
-    if(action==='open-batch-grade'){
-      adminOnly();
-      return openBatchGradeModal();
-    }
-    if(action==='apply-uniform-batch-grade'){
-      const uScore=Number($('#bg-uniform-score')?.value);
-      const uNote=String($('#bg-uniform-note')?.value||'').trim();
-      if(Number.isNaN(uScore)||uScore<0||uScore>100)throw new Error('Nilai seragam harus antara 0 sampai 100.');
-      const predText=computeAutoPredicate(uScore);
-      document.querySelectorAll('.batch-grade-row').forEach(row=>{
-        const scInp=row.querySelector('.batch-grade-score');
-        const prEl=row.querySelector('.batch-grade-pred');
-        const ntInp=row.querySelector('.batch-grade-note');
-        if(scInp)scInp.value=String(uScore);
-        if(prEl)prEl.textContent=predText;
-        if(ntInp && uNote)ntInp.value=uNote;
-      });
-      toast(`Nilai ${uScore} (${predText}) diterapkan ke seluruh baris tabel.`);
-      return;
-    }
     if(action==='cert-select-all'){
-      document.querySelectorAll('.cert-candidate-row:not([hidden]) .cert-pick').forEach(c=>c.checked=true);
+      document.querySelectorAll('.cert-pick').forEach(c=>c.checked=true);
       updateCertSelectionBadge();
       updateCertificate();
       return;
@@ -5584,117 +5262,8 @@ document.addEventListener('submit',async event=>{
       if(Number.isNaN(score)||score<0||score>100)throw new Error('Nilai harus antara 0 sampai 100.');
       const predicate=computeAutoPredicate(score);
       const evaluationNote=String(fd.get('evaluationNote')||'').trim();
-      await B.saveEnrollmentGrade(form.dataset.id,{score,predicate,evaluationNote,manualGradeOverride:true});
+      await B.saveEnrollmentGrade(form.dataset.id,{score,predicate,evaluationNote});
       close();toast(`Nilai evaluasi (${score} · ${predicate}) disimpan.`);
-      if(tab==='cert-admin')renderCertificateEditor();
-      return;
-    }
-    if(kind==='save-batch-grades'){
-      adminOnly();
-      const rows=[...document.querySelectorAll('.batch-grade-row')];
-      const updates=[];
-      for(const row of rows){
-        const enrId=row.dataset.enrId;
-        const rawVal=String(row.querySelector('.batch-grade-score')?.value||'').trim();
-        if(rawVal==='')continue;
-        const score=Number(rawVal);
-        if(Number.isNaN(score)||score<0||score>100)throw new Error('Semua nilai yang diisi harus berada di antara 0 sampai 100.');
-        const predicate=computeAutoPredicate(score);
-        const evaluationNote=String(row.querySelector('.batch-grade-note')?.value||'').trim();
-        updates.push({enrId,score,predicate,evaluationNote});
-      }
-      if(!updates.length)throw new Error('Isi minimal satu nilai peserta pada tabel.');
-      setBuffering(true,`Menyimpan ${updates.length} nilai evaluasi peserta…`);
-      try{
-        for(const item of updates){
-          await B.saveEnrollmentGrade(item.enrId,{
-            score:item.score,
-            predicate:item.predicate,
-            evaluationNote:item.evaluationNote,
-            manualGradeOverride:true
-          });
-        }
-        close();
-        toast(`${updates.length} nilai evaluasi & predikat berhasil disimpan.`);
-        if(tab==='cert-admin')renderCertificateEditor();
-        else renderTab(true);
-      }finally{setBuffering(false);}
-      return;
-    }
-    if(kind==='admin-bulk-enroll'){
-      adminOnly();
-      const programId=String(fd.get('programId')||'').trim();
-      const prog=state.programs.find(p=>p.id===programId);
-      if(!prog)throw new Error('Pilih program pelatihan terlebih dahulu.');
-      const targetMode=String(fd.get('targetMode')||'batch');
-      const approvedUsers=state.users.filter(u=>u.status==='approved');
-      let targetUsers=[];
-
-      if(targetMode==='all'){
-        targetUsers=approvedUsers;
-      }else if(targetMode==='batch'){
-        const pickedBatches=[...document.querySelectorAll('.bulk-enr-batch-pick:checked')].map(x=>x.value);
-        if(!pickedBatches.length)throw new Error('Centang minimal satu angkatan / kelas.');
-        targetUsers=approvedUsers.filter(u=>pickedBatches.includes(String(u.batch||'').trim()));
-      }else{
-        const pickedIds=[...document.querySelectorAll('.bulk-enr-user-pick:checked')].map(x=>x.value);
-        if(!pickedIds.length)throw new Error('Centang minimal satu peserta.');
-        targetUsers=approvedUsers.filter(u=>pickedIds.includes(u.id));
-      }
-
-      if(!targetUsers.length)throw new Error('Tidak ada peserta aktif yang cocok dengan pilihan tersebut.');
-
-      const payMode=String(fd.get('payMode')||'unpaid');
-      const fee=HauraFinance.programFee(prog);
-      const minDp=HauraFinance.programMinDp(prog);
-      let initialAmount=0;
-      if(payMode==='paid')initialAmount=fee;
-      else if(payMode==='dp'){
-        initialAmount=Number(fd.get('customDpAmount')||minDp||0);
-        if(initialAmount<1000||initialAmount>fee)throw new Error(`Nominal DP harus antara Rp 1.000 dan ${money(fee)}.`);
-      }
-      const note=String(fd.get('note')||'Didaftarkan oleh Admin').trim();
-
-      const toEnroll=targetUsers.filter(u=>!state.enrollments.some(e=>e.userId===u.id&&e.programId===prog.id));
-      const skippedCount=targetUsers.length-toEnroll.length;
-      if(!toEnroll.length){
-        throw new Error('Seluruh peserta yang dipilih sudah terdaftar pada program pelatihan ini.');
-      }
-
-      setBuffering(true,`Mendaftarkan ${toEnroll.length} peserta ke ${prog.title}…`);
-      try{
-        let successCount=0;
-        for(const u of toEnroll){
-          if(typeof B.adminEnrollUser==='function'){
-            await B.adminEnrollUser({userId:u.id,program:prog,amount:initialAmount,note,recordedBy:me.uid});
-          }else if(typeof B.F?.addDoc==='function' && typeof B.F?.collection==='function'){
-            const docRef=await B.F.addDoc(B.F.collection(B.dbInstance(),'enrollments'),{
-              userId:u.id,
-              programId:prog.id,
-              programTitle:prog.title||'',
-              kind:prog.kind||'training',
-              totalFee:fee,
-              billedTotal:fee,
-              paidAmount:0,
-              payments:[],
-              score:null,
-              predicate:'',
-              evaluationNote:'',
-              createdAt:B.F.serverTimestamp?B.F.serverTimestamp():new Date().toISOString(),
-              enrolledByAdmin:me.uid
-            });
-            if(initialAmount>0 && docRef?.id && typeof B.recordCashPayment==='function'){
-              await B.recordCashPayment(docRef.id,initialAmount,note,me.uid);
-            }
-          }else{
-            await B.submitPaidEnrollment({userId:u.id,program:prog,amount:initialAmount,proofFile:null});
-          }
-          successCount++;
-        }
-        close();
-        toast(`${successCount} peserta berhasil didaftarkan${skippedCount?` (${skippedCount} dilewati karena sudah terdaftar)`:''}.`);
-        renderTab(true);
-      }finally{setBuffering(false);}
       return;
     }
     if(kind==='subscribe-chat'){
