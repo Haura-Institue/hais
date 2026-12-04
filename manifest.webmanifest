@@ -1,31 +1,23 @@
 {
-  "id": "./",
-  "name": "Haura Institute",
-  "short_name": "Haura",
-  "description": "Portal pelatihan keperawatan. Aplikasi by. Ns. Ahmad Fudhali, S.Kep.M.Tr.Kep.",
-  "lang": "id",
-  "dir": "ltr",
-  "start_url": "./",
+  "name": "Haura Institute \u2014 Center of Medical Excellence",
+  "short_name": "Haura Institute",
+  "description": "Portal Pendidikan, Komunitas Hai Link, Sertifikat, dan Layanan Keperawatan Haura Institute.",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4f7f8",
+  "background_color": "#082740",
   "theme_color": "#082740",
-  "categories": [
-    "education",
-    "medical"
-  ],
+  "orientation": "any",
   "icons": [
     {
       "src": "./assets/icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
+      "type": "image/png"
     },
     {
       "src": "./assets/icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
+      "type": "image/png"
     },
     {
       "src": "./assets/icons/maskable-192.png",
