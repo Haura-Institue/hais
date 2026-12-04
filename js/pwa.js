@@ -30,26 +30,20 @@ export async function installHelp() {
   const dlg = document.querySelector('#modal');
   if (!body || !title || !dlg) return;
 
-  title.textContent = 'Instalasi Aplikasi & Cara Buat APK dari GitHub';
+  title.textContent = 'Instal Aplikasi Haura Institute';
   body.innerHTML = `
     <div style="font-size:14px;line-height:1.6">
       <div style="background:#f0fdf4;border:1px solid #bbf7d0;padding:12px;border-radius:10px;margin-bottom:12px">
-        <b>1. Instal Langsung di HP / Laptop (PWA Offline):</b>
+        <b>Instal di Perangkat (Android, iOS & Desktop):</b>
         <ul style="margin:6px 0 0;padding-left:18px">
-          <li><b>Android (Chrome/Edge):</b> Ketuk menu titik tiga <b>⋮</b> → pilih <b>Instal aplikasi / Tambahkan ke Layar Utama</b>. Ikon logo Haura Institute akan langsung muncul di menu HP.</li>
+          <li><b>Android (Chrome):</b> Ketuk ikon menu <b>⋮</b> di pojok kanan atas → pilih <b>Instal aplikasi</b> atau <b>Tambahkan ke Layar Utama</b>.</li>
           <li><b>iPhone / iPad (Safari):</b> Ketuk ikon <b>Bagikan (Share)</b> → pilih <b>Tambahkan ke Layar Utama</b>.</li>
-          <li><b>Laptop (Chrome/Edge):</b> Klik ikon <b>Instal</b> di sisi kanan bilah alamat URL.</li>
+          <li><b>Laptop (Chrome / Edge):</b> Klik ikon <b>Instal</b> di sisi kanan bilah alamat browser.</li>
         </ul>
       </div>
-
       <div style="background:#eff6ff;border:1px solid #bfdbfe;padding:12px;border-radius:10px">
-        <b>2. Ubah GitHub Pages Menjadi File .APK Android (WebView + Offline + Logo):</b>
-        <ol style="margin:6px 0 0;padding-left:18px">
-          <li>Upload seluruh file aplikasi ini ke repository GitHub Anda, lalu aktifkan <b>Settings → Pages</b> hingga mendapatkan link <code>https://username.github.io/repo/</code>.</li>
-          <li>Buka situs gratis resmi Microsoft: <b><a href="https://www.pwabuilder.com" target="_blank" rel="noopener">pwabuilder.com</a></b>.</li>
-          <li>Tempel URL GitHub Pages Anda lalu klik <b>Start</b>. PWABuilder otomatis membaca <code>manifest.webmanifest</code>, ikon <code>assets/icons/icon-512.png</code>, dan <code>sw.js</code> (mode offline).</li>
-          <li>Klik <b>Package for Stores → Android → Generate Package</b>, isi Package ID (misal <code>id.haurainstitute.app</code>), lalu unduh paket <b>.APK</b> siap pasang di Android lengkap dengan logo aplikasi dan kemampuan offline!</li>
-        </ol>
+        <b>Paket APK Android:</b>
+        <p style="margin:6px 0 0">Buka <a href="https://www.pwabuilder.com" target="_blank" rel="noopener">pwabuilder.com</a>, masukkan URL GitHub Pages aplikasi ini, lalu pilih <b>Package for Stores → Android</b> untuk mengunduh file <b>.APK</b> resmi.</p>
       </div>
     </div>
   `;
@@ -64,7 +58,7 @@ const network = () => {
   if (!el) return;
   el.hidden = navigator.onLine;
   if (!navigator.onLine) {
-    el.textContent = 'Mode offline aktif — Login & Buku Digital tetap tersedia. Fitur lainnya terkunci hingga internet terhubung.';
+    el.textContent = 'Mode offline aktif — Data tersimpan lokal dan akan otomatis tersinkron saat internet kembali terhubung.';
   }
 };
 window.addEventListener('online', network);
