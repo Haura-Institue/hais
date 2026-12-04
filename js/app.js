@@ -3,7 +3,7 @@ import {HauraFinance} from './finance.js';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = v => HauraFinance.money(v);
-const date = v => v?.toDate ? v.toDate().toLocaleString('id-ID') : (typeof v === 'string' && v ? new Date(v).toLocaleString('id-ID') : '');
+const date = v => v?.toDate ? v.toDate().toLocaleString('id-ID') : (v instanceof Date ? v.toLocaleString('id-ID') : (v ? new Date(v).toLocaleString('id-ID') : ''));
 const uid = () => crypto.randomUUID();
 const author = 'Ns. Ahmad Fudhali, S.Kep.M.Tr.Kep.';
 let B, me=null, profile=null, admin=false, registering=false, session=0, tab='catalog', chatSubTab='consult', targetChat='', chatStop=null, ownStop=null, subscriptions=[], publicSubscriptions=[], messageLimit=100, toastTimer;
@@ -104,7 +104,7 @@ function isUserBusy(){
   const active = document.activeElement;
   const portal = $('#portal-content');
   if(active && portal && portal.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return true;
-  if(portal && portal.querySelector('details[open]')) return true;
+  if(portal && portal.querySelector('details[open]:not([data-default-open])')) return true;
   return false;
 }
 
@@ -814,7 +814,8 @@ function renderPublicCharity(){
   }
   sec.hidden = false;
   const recap = HauraFinance.calculateCharityRecap(state.donations, ch);
-  const recentConfirmed = (state.donations || []).filter(d=>d.status==='confirmed'||d.status==='distributed').slice(0,5);
+  const toTimeMs = v => v?.toDate ? v.toDate().getTime() : (v ? new Date(v).getTime() || 0 : 0);
+  const recentConfirmed = [...(state.donations || [])].filter(d=>d.status==='confirmed'||d.status==='distributed').sort((a,b)=>toTimeMs(b.confirmedAt||b.createdAt)-toTimeMs(a.confirmedAt||a.createdAt)).slice(0,5);
   sec.innerHTML = `
     <div class="panel-heading">
       <h2>${esc(ch.title || 'Celengan Amal Haura Institute')}</h2>
@@ -1262,12 +1263,17 @@ async function handleSession(user){
   }
   try{
     const token=await B.F.getIdTokenResult(user);if(epoch!==session)return;admin=token.claims.admin===true;
+    let initialHandled=false;
     ownStop=B.F.onSnapshot(B.F.doc(B.dbInstance(),'users',user.uid),snap=>{
-      if(epoch!==session)return;const old=profile;profile=snap.exists()?{id:snap.id,...snap.data()}:null;
+      if(epoch!==session)return;
+      const old=profile;
+      const docData=snap.exists()?{id:snap.id,...snap.data()}:null;
+      profile=docData||(admin?{id:user.uid,email:user.email||'',name:user.displayName||'Administrator',status:'approved',role:'admin'}:null);
       if(profile) OfflineAuth.saveSession({uid:user.uid, email:user.email, profile, admin, gate: state.cms.subscriptionGate});
       if(profile?.status!=='approved'&&!admin){subscriptions.forEach(s=>s());subscriptions=[];chatStop?.();chatStop=null;B.clearFiles();}
       navRender();
-      if(!old||old.status!==profile?.status||old.chatAccess!==profile?.chatAccess||old.accessStatus!==profile?.accessStatus||old.accessExpiresAtMs!==profile?.accessExpiresAtMs||old.photoPath!==profile?.photoPath||old.fullTitleName!==profile?.fullTitleName||old.batch!==profile?.batch){
+      if(!initialHandled||!old||old.status!==profile?.status||old.chatAccess!==profile?.chatAccess||old.accessStatus!==profile?.accessStatus||old.accessExpiresAtMs!==profile?.accessExpiresAtMs||old.photoPath!==profile?.photoPath||old.fullTitleName!==profile?.fullTitleName||old.batch!==profile?.batch){
+        initialHandled=true;
         startPrivate();
         if(!registering){
           tab = isOffline() ? 'modules' : (admin?'finance':'catalog');
@@ -1275,12 +1281,6 @@ async function handleSession(user){
         }
       }
     },fail);
-    profile=await B.read('users',user.uid);if(epoch!==session)return;
-    if(profile) OfflineAuth.saveSession({uid:user.uid, email:user.email, profile, admin, gate: state.cms.subscriptionGate});
-    startPrivate();
-    tab = isOffline() ? 'modules' : (admin?'finance':'catalog');
-    navRender();
-    if(!registering)dashboard();
   }catch(e){fail(e);}
 }
 
@@ -4129,7 +4129,7 @@ function renderCMS(){
       ${submit('Simpan Pengaturan CMS','green')}
     </form>
 
-    <details class="card" style="margin-bottom:18px" open>
+    <details class="card" style="margin-bottom:18px" open data-default-open>
       <summary style="font-weight:700;cursor:pointer">Kelola Slider Galeri Banner Beranda (${banners.length} Slide)</summary>
       <form data-form="add-banner" style="margin-top:12px">
         ${field('Judul Banner (opsional)','title','text','','maxlength="120" placeholder="Contoh: Workshop Wound Care & Suturing Angkatan IV"')}
@@ -4147,7 +4147,7 @@ function renderCMS(){
       `).join('')||empty('Belum ada slide banner.')}</div>
     </details>
 
-    <details class="card" style="margin-bottom:18px" open>
+    <details class="card" style="margin-bottom:18px" open data-default-open>
       <summary style="font-weight:700;cursor:pointer">Kelola Celengan Amal & Penyaluran Sosial (Saldo Siap Salur: ${money(recap.balance)})</summary>
       <form data-form="save-charity-settings" style="margin-top:12px">
         <div class="field">
@@ -4851,6 +4851,7 @@ document.addEventListener('click',async event=>{
       adminOnly();
       certImages.partner='';
       await B.saveCertConfig({partnerLogoPath:''});
+      state.cms.certConfig=state.cms.certConfig||{};
       state.cms.certConfig.partnerLogoPath='';
       toast('Logo mitra dihapus.');
       renderCertificateEditor();
@@ -5090,6 +5091,7 @@ document.addEventListener('click',async event=>{
       return;
     }
     if(action==='chat-user'){
+      if(targetChat!==id) messageLimit=100;
       targetChat=id;renderChatUsers(true);
       const u=state.users.find(x=>x.id===id);
       createRoom(id,u?.fullTitleName||u?.name||'Peserta');
@@ -5786,7 +5788,12 @@ document.addEventListener('submit',async event=>{
       const htmlFile=fd.get('htmlFile');
       let htmlCode=String(fd.get('htmlCode')||'');
       if(htmlFile && htmlFile.size>0){
-        B.checkFile(htmlFile,['text/html','application/xhtml+xml'],5);
+        if(htmlFile.size > 5 * 1024 * 1024) throw new Error('Ukuran file HTML maksimal 5 MB.');
+        const isHtmlExt = /\.html?$/i.test(String(htmlFile.name||''));
+        const validMime = ['text/html','application/xhtml+xml','text/plain',''].includes(String(htmlFile.type||''));
+        if(!isHtmlExt && !validMime){
+          throw new Error('Format file harus berupa dokumen HTML (.html / .htm).');
+        }
         htmlCode=await htmlFile.text();
       }
       if(!htmlCode.trim())throw new Error('Upload file HTML atau tempel kode HTML buku terlebih dahulu.');
@@ -5971,7 +5978,7 @@ document.addEventListener('submit',async event=>{
       const totalChunks=Math.ceil(picks.length/CERT_PDF_CHUNK_SIZE);
       const publishedCerts=[];
       const updatedActionCodes={...(live.actionCodes||{})};
-      const seqOffsets={};
+      const seqCounters={};
 
       for(let chunkIdx=0;chunkIdx<totalChunks;chunkIdx++){
         const slice=picks.slice(chunkIdx*CERT_PDF_CHUNK_SIZE,(chunkIdx+1)*CERT_PDF_CHUNK_SIZE);
@@ -5992,11 +5999,19 @@ document.addEventListener('submit',async event=>{
             const predicateLabel=scInfo.predicate || computeAutoPredicate(scInfo.score) || 'Memuaskan';
 
             const prefixKey=getActionCertPrefix(activeProgId);
-            const off=seqOffsets[prefixKey]||0;
-            seqOffsets[prefixKey]=off+1;
-            const serial=(chunkIdx===0 && i===0 && c.serial && String(c.serial).startsWith(prefixKey))
-              ? String(c.serial).trim()
-              : nextAutoSerial(off, activeProgId);
+            if(!(prefixKey in seqCounters)){
+              const firstValid=(chunkIdx===0 && i===0 && c.serial && String(c.serial).trim().startsWith(prefixKey));
+              if(firstValid){
+                const m=String(c.serial).trim().match(/(\d+)$/);
+                seqCounters[prefixKey]=m?Number(m[1]):1;
+              }else{
+                const m=nextAutoSerial(0, activeProgId).match(/(\d+)$/);
+                seqCounters[prefixKey]=m?Number(m[1]):1;
+              }
+            }else{
+              seqCounters[prefixKey]+=1;
+            }
+            const serial=`${prefixKey}${String(seqCounters[prefixKey]).padStart(4,'0')}`;
 
             if(activeProgId && updatedActionCodes[activeProgId]){
               const numMatch=serial.match(/(\d+)$/);
@@ -6058,6 +6073,7 @@ document.addEventListener('submit',async event=>{
 
       if(Object.keys(updatedActionCodes).length){
         await B.saveCertConfig({actionCodes:updatedActionCodes});
+        state.cms.certConfig=state.cms.certConfig||{};
         state.cms.certConfig.actionCodes=updatedActionCodes;
       }
 
@@ -6072,6 +6088,52 @@ document.addEventListener('submit',async event=>{
 /* ============================================================================
 12. INISIALISASI APLIKASI & DETEKSI STATUS KONEKSI (ONLINE / OFFLINE)
    ============================================================================ */
+let backendInitialized = false;
+let backendInitPromise = null;
+
+async function initBackend(){
+  if(backendInitialized && B?.configured) return true;
+  if(backendInitPromise) return backendInitPromise;
+  backendInitPromise = (async()=>{
+    let backend=null;
+    try{backend=await import('./firebase.js');}catch{}
+    B=backend?.default||null;
+    if(!B?.configured){
+      $('#hero-title').textContent='Konfigurasi server belum diisi';
+      $('#hero-description').textContent='Isi konfigurasi backend terlebih dahulu sebelum menjalankan portal.';
+      publicRender();navRender();
+      return false;
+    }
+    try{
+      const cms=await B.readCMS();
+      if(cms){
+        state.cms={...state.cms,...cms,certConfig:{...state.cms.certConfig,...(cms.certConfig||{}),predicateRules:{...state.cms.certConfig.predicateRules,...(cms.certConfig?.predicateRules||{})}}};
+        if(cms._serverTime)recordTrustedTime(cms._serverTime);
+      }
+    }catch(e){fail(e);}
+
+    if(!publicSubscriptions.length){
+      publicSubscriptions.push(B.watch('programs',[B.F.where('archived','==',false)],rows=>{state.programs=rows;schedulePublicRender();},fail));
+      publicSubscriptions.push(B.watch('news',[],rows=>{state.news=rows;schedulePublicRender();},fail));
+      publicSubscriptions.push(B.watch('donations',[],rows=>{state.donations=rows;schedulePublicRender();if(!isOffline()&&admin&&tab==='cms'&&!isUserBusy())renderCMS();},fail));
+      publicSubscriptions.push(B.watch('alkes',[B.F.where('archived','==',false)],rows=>{
+        state.alkes=rows;
+        if(!isOffline()&&!isUserBusy()&&(tab==='alkes'||tab==='baju'||tab==='chat'||tab==='alkes-admin'||tab==='baju-admin'))scheduleRefreshSection();
+      },fail));
+    }
+
+    backendInitialized = true;
+    B.onAuth(async user=>{
+      await handleSession(user);
+      checkPublicVerification();
+    });
+    return true;
+  })().finally(()=>{
+    backendInitPromise = null;
+  });
+  return backendInitPromise;
+}
+
 async function syncNetworkState(){
   const offline = isOffline();
   if(offline){
@@ -6103,7 +6165,8 @@ async function syncNetworkState(){
   const badge=$('#network-status-pill');
   if(badge)badge.hidden=true;
   resetRenderHashes();
-  if(B?.configured){
+  const ok = await initBackend();
+  if(ok && B?.configured){
     try{
       const cms=await B.readCMS();
       if(cms){
@@ -6151,37 +6214,9 @@ document.addEventListener('DOMContentLoaded',async()=>{
     return;
   }
 
-  let backend=null;
-  try{backend=await import('./firebase.js');}catch{}
-  B=backend?.default||null;
-  if(!B?.configured){
-    $('#hero-title').textContent='Konfigurasi server belum diisi';
-    $('#hero-description').textContent='Isi konfigurasi backend terlebih dahulu sebelum menjalankan portal.';
-    publicRender();navRender();return;
-  }
-  try{
-    const cms=await B.readCMS();
-    if(cms){
-      state.cms={...state.cms,...cms,certConfig:{...state.cms.certConfig,...(cms.certConfig||{}),predicateRules:{...state.cms.certConfig.predicateRules,...(cms.certConfig?.predicateRules||{})}}};
-      if(cms._serverTime)recordTrustedTime(cms._serverTime);
-    }
-  }catch(e){fail(e);}
+  const ok = await initBackend();
+  if(!ok) return;
   publicRender();
   navRender();
   checkPublicVerification();
-
-  if(!isOffline()){
-    publicSubscriptions.push(B.watch('programs',[B.F.where('archived','==',false)],rows=>{state.programs=rows;schedulePublicRender();},fail));
-    publicSubscriptions.push(B.watch('news',[],rows=>{state.news=rows;schedulePublicRender();},fail));
-    publicSubscriptions.push(B.watch('donations',[],rows=>{state.donations=rows;schedulePublicRender();if(!isOffline()&&admin&&tab==='cms'&&!isUserBusy())renderCMS();},fail));
-    publicSubscriptions.push(B.watch('alkes',[B.F.where('archived','==',false)],rows=>{
-      state.alkes=rows;
-      if(!isOffline()&&!isUserBusy()&&(tab==='alkes'||tab==='baju'||tab==='chat'||tab==='alkes-admin'||tab==='baju-admin'))scheduleRefreshSection();
-    },fail));
-  }
-
-  B.onAuth(async user=>{
-    await handleSession(user);
-    checkPublicVerification();
-  });
 });
