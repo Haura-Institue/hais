@@ -37,16 +37,23 @@ export const HauraFinance = {
     const paid = Number(enr?.paidAmount || 0);
     return Math.max(0, billed - paid);
   },
- isPaidFull(enr) {
+  isPaidFull(enr) {
     if (!enr) return false;
     if (enr.paymentStatus === 'paid_full' || enr.forcePaidFull === true) return true;
     if (this.isLegacyFree(enr)) return true;
     return this.remainingBalance(enr) === 0 && Number(enr?.billedTotal || 0) > 0;
   },
+  isDiscountedFull(enr) {
+    if (!enr || !this.isPaidFull(enr)) return false;
+    const billed = Number(enr?.billedTotal || 0);
+    const paid = Number(enr?.paidAmount || 0);
+    return billed > 0 && paid < billed;
+  },
   billingBreakdown(enr) {
     const billedTotal = Number(enr?.billedTotal || 0);
     const paidAmount = Number(enr?.paidAmount || 0);
     const isPaidFull = this.isPaidFull(enr);
+    const isDiscountedFull = this.isDiscountedFull(enr);
     const remainingBalance = isPaidFull ? 0 : Math.max(0, billedTotal - paidAmount);
     const percentPaid = isPaidFull ? 100 : (billedTotal > 0 ? Math.min(100, Math.round((paidAmount / billedTotal) * 100)) : 100);
     const confirmedPayments = (enr?.payments || []).filter(p => p.status === 'confirmed');
@@ -57,6 +64,7 @@ export const HauraFinance = {
       paidAmount,
       remainingBalance,
       isPaidFull,
+      isDiscountedFull,
       percentPaid,
       confirmedPayments,
       pendingPayments,
@@ -94,7 +102,8 @@ export const HauraFinance = {
     };
   },
   statusLabel(enr) {
-    if (this.isLegacyFree(enr)) return { code: 'approved', text: 'Terdaftar' };
+    if (this.isLegacyFree(enr) && !enr?.forcePaidFull) return { code: 'approved', text: 'Terdaftar' };
+    if (this.isDiscountedFull(enr)) return { code: 'approved', text: 'Lunas (Harga Khusus)' };
     if (this.isPaidFull(enr)) return { code: 'approved', text: 'Lunas' };
     const paid = Number(enr?.paidAmount || 0);
     const hasPending = (enr?.payments || []).some(p => p.status === 'pending');
@@ -110,7 +119,7 @@ export const HauraFinance = {
       accessPayments = [];
     }
     const listEnr = (filterProgramId === 'ALL' ? enrollments : enrollments.filter(e => e.programId === filterProgramId))
-      .filter(e => !this.isLegacyFree(e));
+      .filter(e => !this.isLegacyFree(e) || e.forcePaidFull);
     const listExp = filterProgramId === 'ALL' ? expenses : expenses.filter(x => x.programId === filterProgramId);
 
     let totalSubmissions = listEnr.length;
@@ -218,7 +227,8 @@ export const HauraFinance = {
   buildReceiptHtml(r, settings = {}) {
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const dt = r.confirmedAt ? new Date(r.confirmedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }) : new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
-    const isLunas = Number(r.remainingBalance || 0) <= 0;
+    const isLunas = r.isPaidFull === true || Number(r.remainingBalance || 0) <= 0;
+    const isSpecial = isLunas && Number(r.billedTotal || 0) > 0 && Number(r.paidAmount || 0) < Number(r.billedTotal || 0);
     const methodLabel = r.method === 'cash' ? 'Tunai (Cash)' : 'Transfer / QRIS';
     const verifyUrl = `${location.origin}${location.pathname}?kuitansi=${encodeURIComponent(r.receiptNumber || '')}`;
     return `<!doctype html>
@@ -267,15 +277,15 @@ export const HauraFinance = {
   <table class="info">
     <tr><td class="lbl">Telah Terima Dari</td><td>: <strong>${esc(r.participantName || 'Peserta')}</strong> (${esc(r.institution || '-')})</td></tr>
     <tr><td class="lbl">Program / Keperluan</td><td>: ${esc(r.programTitle || '-')} — ${esc(r.label || 'Pembayaran')}</td></tr>
-    <tr><td class="lbl">Metode Pembayaran</td><td>: <strong>${esc(methodLabel)}</strong> · <span class="badge">${isLunas ? 'LUNAS' : 'BELUM LUNAS / CICILAN'}</span></td></tr>
+    <tr><td class="lbl">Metode Pembayaran</td><td>: <strong>${esc(methodLabel)}</strong> · <span class="badge">${isSpecial ? 'LUNAS (HARGA KHUSUS)' : (isLunas ? 'LUNAS' : 'BELUM LUNAS / CICILAN')}</span></td></tr>
     <tr><td class="lbl">Nominal Diterima</td><td>: <strong style="font-size:16px;color:#087b4b">${esc(this.money(r.amount))}</strong></td></tr>
   </table>
   <div class="terbilang">Terbilang: # ${esc(this.terbilang(r.amount))} #</div>
   ${Number(r.billedTotal || 0) > 0 ? `
   <div class="summary-box">
-    <div class="sum-card"><small>Total Biaya Program</small><strong>${esc(this.money(r.billedTotal))}</strong></div>
+    <div class="sum-card"><small>Biaya Standar Program</small><strong>${esc(this.money(r.billedTotal))}</strong></div>
     <div class="sum-card"><small>Total Sudah Dibayar</small><strong style="color:#087b4b">${esc(this.money(r.paidAmount))}</strong></div>
-    <div class="sum-card"><small>Sisa Tagihan</small><strong style="color:${isLunas ? '#166534' : '#b45309'}">${esc(this.money(r.remainingBalance))}</strong></div>
+    <div class="sum-card"><small>Sisa Tagihan</small><strong style="color:${isLunas ? '#166534' : '#b45309'}">${esc(this.money(isLunas ? 0 : r.remainingBalance))}</strong></div>
   </div>` : ''}
   <div class="foot">
     <div>
