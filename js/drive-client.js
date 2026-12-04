@@ -1,4 +1,4 @@
-// Bridge Apps Script: token hanya lewat postMessage, bukan URL, log, atau localStorage.
+// Bridge Apps Script: komunikasi aman via postMessage
 export function createBridge(config, currentUser) {
   const configured = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(config.webAppUrl || '');
   const channel = crypto.randomUUID(), pending = new Map();
@@ -13,8 +13,8 @@ export function createBridge(config, currentUser) {
       frame.referrerPolicy = 'no-referrer';
       const timeout = setTimeout(() => {
         readyPromise = null;
-        reject(new Error('Penghubung Drive belum merespons. Periksa deployment Anyone, SITE_ORIGIN, dan izin iframe browser.'));
-      }, 35000);
+        reject(new Error('Server belum merespons. Periksa koneksi internet atau konfigurasi Web App.'));
+      }, 30000);
       window.addEventListener('message', event => {
         const d = event.data;
         if (!d || d.channel !== channel) return;
@@ -32,7 +32,7 @@ export function createBridge(config, currentUser) {
         clearTimeout(p.timer);
         pending.delete(d.id);
         if (d.ok) p.resolve(d.data);
-        else p.reject(new Error(d.error || 'Operasi Drive gagal.'));
+        else p.reject(new Error(d.error || 'Operasi gagal.'));
       });
       frame.src = config.webAppUrl + '?channel=' + encodeURIComponent(channel) + '&parentOrigin=' + encodeURIComponent(location.origin);
       document.body.append(frame);
@@ -47,7 +47,7 @@ export function createBridge(config, currentUser) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Error('Operasi melewati batas waktu. Periksa data sebelum mengulang.'));
+        reject(new Error('Waktu koneksi habis. Silakan coba lagi.'));
       }, 65000);
       pending.set(id, { resolve, reject, timer });
       target.postMessage({ type: 'haura-call', channel, id, request: { action, args, token } }, origin);
