@@ -30,20 +30,24 @@ export async function installHelp() {
   const dlg = document.querySelector('#modal');
   if (!body || !title || !dlg) return;
 
-  title.textContent = 'Instal Aplikasi Haura Institute';
+  title.textContent = 'Instal Aplikasi & Build APK dari GitHub';
   body.innerHTML = `
     <div style="font-size:14px;line-height:1.6">
       <div style="background:#f0fdf4;border:1px solid #bbf7d0;padding:12px;border-radius:10px;margin-bottom:12px">
-        <b>Instal di Perangkat (Android, iOS & Desktop):</b>
+        <b>1. Instal Langsung di Perangkat (Mode Offline Aktif):</b>
         <ul style="margin:6px 0 0;padding-left:18px">
-          <li><b>Android (Chrome):</b> Ketuk ikon menu <b>⋮</b> di pojok kanan atas → pilih <b>Instal aplikasi</b> atau <b>Tambahkan ke Layar Utama</b>.</li>
+          <li><b>Android (Chrome):</b> Ketuk ikon menu <b>⋮</b> pojok kanan atas → pilih <b>Instal aplikasi</b> / <b>Tambahkan ke Layar Utama</b>.</li>
           <li><b>iPhone / iPad (Safari):</b> Ketuk ikon <b>Bagikan (Share)</b> → pilih <b>Tambahkan ke Layar Utama</b>.</li>
           <li><b>Laptop (Chrome / Edge):</b> Klik ikon <b>Instal</b> di sisi kanan bilah alamat browser.</li>
         </ul>
       </div>
       <div style="background:#eff6ff;border:1px solid #bfdbfe;padding:12px;border-radius:10px">
-        <b>Paket APK Android:</b>
-        <p style="margin:6px 0 0">Buka <a href="https://www.pwabuilder.com" target="_blank" rel="noopener">pwabuilder.com</a>, masukkan URL GitHub Pages aplikasi ini, lalu pilih <b>Package for Stores → Android</b> untuk mengunduh file <b>.APK</b> resmi.</p>
+        <b>2. Membuat File .APK Android via GitHub (WebView / TWA Offline-First):</b>
+        <ol style="margin:6px 0 0;padding-left:18px">
+          <li>Unggah seluruh file portal ini ke repositori <b>GitHub</b> dan aktifkan <b>GitHub Pages</b> (Settings → Pages → Branch <code>main</code>).</li>
+          <li>Aplikasi ini sudah dilengkapi <code>manifest.webmanifest</code>, <code>sw.js</code>, dan ikon logo resolusi penuh (192px & 512px) di folder <code>assets/icons/</code>.</li>
+          <li>Buka <a href="https://www.pwabuilder.com" target="_blank" rel="noopener">pwabuilder.com</a>, masukkan URL GitHub Pages Anda, lalu pilih <b>Package for Stores → Android</b> untuk mengunduh <b>.APK</b> lengkap dengan logo Haura Institute, atau jalankan workflow <code>.github/workflows/build-apk.yml</code> di GitHub Actions!</li>
+        </ol>
       </div>
     </div>
   `;
