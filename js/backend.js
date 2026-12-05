@@ -1,11 +1,11 @@
-// Backend client v5.0.0 — Hybrid Offline-First + Optimistic UI + Auto Image Compression + Video Blob URLs
+// Backend client v6.0.0 — Hybrid Offline-First + Optimistic UI + Auto Image Compression + Fast Batching
 import { createBridge, revive, selectRows } from './drive-client.js';
 import { driveConfig } from './drive-config.js';
 
 const SESSION_KEY = 'haura_drive_session_v1';
-const SNAP_CACHE_KEY = 'haura_snap_cache_v5';
-const OFFLINE_QUEUE_KEY = 'haura_offline_queue_v5';
-const FILE_DB_NAME = 'haura_files_cache_v5';
+const SNAP_CACHE_KEY = 'haura_snap_cache_v6';
+const OFFLINE_QUEUE_KEY = 'haura_offline_queue_v6';
+const FILE_DB_NAME = 'haura_files_cache_v6';
 const FILE_STORE = 'files';
 
 let session = null;
@@ -76,7 +76,6 @@ function persistSnapshot(raw) {
   if (raw.rev) currentRev = Number(raw.rev);
   if (raw.__serverTime) serverOffsetMs = Number(raw.__serverTime) - Date.now();
   try {
-    // Simpan snapshot tanpa payload biner besar agar selalu muat di localStorage
     localStorage.setItem(SNAP_CACHE_KEY, JSON.stringify(raw));
   } catch {}
 }
@@ -87,7 +86,6 @@ function notifySnapListeners() {
   }
 }
 
-// IndexedDB cache untuk foto, video, dan HTML modul agar langsung terbuka saat offline
 function openFileDB() {
   return new Promise((resolve, reject) => {
     if (!('indexedDB' in window)) return reject(new Error('No IDB'));
@@ -135,28 +133,25 @@ function base64ToBlobUrl(base64, mime) {
   return URL.createObjectURL(blob);
 }
 
-/* ============================================================================
-   KOMPRESI GAMBAR OTOMATIS (AGAR HEMAT PENYIMPANAN DRIVE & CEPAT UPLOAD)
-   ============================================================================ */
+/* Kompresi Gambar Otomatis agar upload ke Google Drive super cepat (< 1 detik) */
 async function compressImageFile(file, path = '') {
   if (!file || !file.type || !file.type.startsWith('image/')) return null;
-  // Tentukan dimensi maksimal & kualitas sesuai fungsi gambar
   let maxDim = 1080;
-  let quality = 0.75;
+  let quality = 0.76;
   let keepPng = false;
 
   if (/^profiles\//.test(path)) {
-    maxDim = 512;
-    quality = 0.78;
+    maxDim = 480;
+    quality = 0.80;
   } else if (/^covers\//.test(path)) {
     maxDim = 1280;
-    quality = 0.75;
+    quality = 0.76;
   } else if (/^community\//.test(path)) {
     maxDim = 1080;
     quality = 0.74;
   } else if (/^public\/(?:logo|sign|partners|frames)\//.test(path)) {
-    maxDim = 900;
-    quality = 0.85;
+    maxDim = 960;
+    quality = 0.88;
     keepPng = file.type === 'image/png';
   } else if (/^(?:certificates|public\/certs)\//.test(path)) {
     maxDim = 1600;
@@ -189,7 +184,6 @@ async function compressImageFile(file, path = '') {
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-        // Gunakan WebP atau JPEG yang jauh lebih ringan dari PNG/kamera mentah
         let outMime = keepPng ? 'image/png' : 'image/webp';
         let dataUrl = canvas.toDataURL(outMime, quality);
         if (!keepPng && !dataUrl.startsWith('data:image/webp')) {
@@ -247,7 +241,7 @@ async function refreshSnapshot(forceFull = false) {
 let pollHandle = null;
 function startPolling() {
   if (pollHandle) return;
-  const interval = Number(driveConfig.pollMs || 20000);
+  const interval = Number(driveConfig.pollMs || 18000);
   pollHandle = setInterval(() => {
     if (document.visibilityState === 'visible' && navigator.onLine) {
       refreshSnapshot(false).catch(() => {});
@@ -268,7 +262,6 @@ async function pingPresence() {
   return onlineUidsMap;
 }
 
-// Proses antrean offline otomatis saat koneksi kembali online
 async function flushOfflineQueue() {
   if (!navigator.onLine || !offlineQueue.length || !session?.token) return;
   const pending = [...offlineQueue];
@@ -298,10 +291,6 @@ document.addEventListener('visibilitychange', () => {
 
 function rowsFor(collectionName) {
   if (!snapshotData) return [];
-  if (collectionName.startsWith('conversations/')) {
-    const raw = snapshotData[collectionName];
-    return Array.isArray(raw) ? revive(raw) : [];
-  }
   const raw = snapshotData[collectionName];
   return Array.isArray(raw) ? revive(raw) : [];
 }
@@ -351,7 +340,7 @@ function openAccountModal(mode = 'login') {
     activeAccountFrame.remove();
     activeAccountFrame = null;
   }
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const channel = crypto.randomUUID();
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:10020;background:rgba(8,39,64,.62);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px';
@@ -359,7 +348,7 @@ function openAccountModal(mode = 'login') {
     box.style.cssText = 'background:#fff;border-radius:16px;width:100%;max-width:440px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.35)';
     const topBar = document.createElement('div');
     topBar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#082740;color:#fff';
-    topBar.innerHTML = `<strong style="font-size:14px">${mode === 'register' ? 'Daftar' : mode === 'change' ? 'Ganti Password' : 'Masuk'}</strong><button type="button" aria-label="Tutup" style="background:none;border:0;color:#fff;font-size:22px;cursor:pointer;line-height:1">×</button>`;
+    topBar.innerHTML = `<strong style="font-size:14px">${mode === 'register' ? 'Daftar Akun' : mode === 'change' ? 'Ganti Password' : 'Masuk Portal'}</strong><button type="button" aria-label="Tutup" style="background:none;border:0;color:#fff;font-size:22px;cursor:pointer;line-height:1">×</button>`;
     const iframe = document.createElement('iframe');
     iframe.title = 'Akun Haura Institute';
     iframe.style.cssText = 'width:100%;height:445px;border:0;display:block;background:#fff';
@@ -417,6 +406,7 @@ export const B = {
     return (Date.now() + serverOffsetMs - seen) <= 180000;
   },
   pingPresence,
+  refreshNow: () => refreshSnapshot(true),
 
   onAuth(fn) {
     authListeners.add(fn);
@@ -485,9 +475,8 @@ export const B = {
     return () => snapListeners.delete(listener);
   },
 
-  // Optimistic local cache updates (membuat aplikasi terasa instan 0ms)
   optimisticPatch(c, id, patch) {
-    if (!snapshotData) return;
+    if (!snapshotData) snapshotData = { rev: currentRev };
     if (!Array.isArray(snapshotData[c])) snapshotData[c] = [];
     const idx = snapshotData[c].findIndex(x => x.id === id);
     if (idx >= 0) {
@@ -615,7 +604,7 @@ export const B = {
     const promise = new Promise(resolve => {
       if (!batchQueue.has(path)) batchQueue.set(path, []);
       batchQueue.get(path).push(resolve);
-      if (!batchTimer) batchTimer = setTimeout(flushBatchFiles, 35);
+      if (!batchTimer) batchTimer = setTimeout(flushBatchFiles, 25);
     });
     pendingFileFetches.set(path, promise);
     return promise;
@@ -632,7 +621,6 @@ export const B = {
     return '';
   },
 
-  // Hai Link (Komunitas Sosial Media)
   async createCommunityPost(payload) {
     if (!navigator.onLine && !payload.imagePath) {
       const tempId = 'TMP-' + crypto.randomUUID().slice(0, 8);
@@ -708,7 +696,6 @@ export const B = {
     return res;
   },
 
-  // Direct Chat Antar Akun + Read Receipts
   async sendDirectMessage(payload) {
     const uid = session?.user?.uid;
     const tempId = 'DM-TMP-' + Date.now();
@@ -756,7 +743,6 @@ export const B = {
     }
   },
 
-  // Backup & Restore Admin
   async exportBackup() {
     return bridge.call('exportBackup', {});
   },
@@ -766,7 +752,6 @@ export const B = {
     return res;
   },
 
-  // Transaksi & Administrasi
   async paidEnroll(programId, amount, proofPath) {
     const res = await bridge.call('paidEnroll', { programId, amount, proofPath });
     await refreshSnapshot(true);
