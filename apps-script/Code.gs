@@ -301,6 +301,7 @@ function hauraAccountAction(p) {
         name: String(p.fullName || email.split('@')[0]).trim(),
         institution: String(p.institution || '').trim(),
         batch: String(p.batch || 'Umum').trim(),
+        phone: String(p.phone || '').trim(),
         role: isAdm ? 'admin' : 'member',
         status: 'approved',
         chatAccess: isAdm,
