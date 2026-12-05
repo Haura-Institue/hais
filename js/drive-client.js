@@ -1,4 +1,4 @@
-// Bridge Apps Script v6.0.0: komunikasi aman via postMessage + Auto Warm-Up
+// Bridge Apps Script v6.1.0: komunikasi aman via postMessage + Auto Warm-Up
 export function createBridge(config, currentUser) {
   const configured = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(config.webAppUrl || '');
   const channel = crypto.randomUUID(), pending = new Map();
@@ -41,7 +41,6 @@ export function createBridge(config, currentUser) {
     return readyPromise;
   }
 
-  // Pre-warm koneksi Google Drive di latar belakang agar klik pertama langsung cepat
   function warmUp() {
     if (configured && navigator.onLine) {
       if (document.body) ready().catch(() => {});
