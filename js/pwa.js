@@ -1,19 +1,25 @@
 let deferredPrompt = null;
-const button = document.querySelector('#install-button');
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const sync = () => { if (button) button.hidden = standalone(); };
-sync();
+
+export function syncInstallButtons() {
+  const isInstalled = standalone();
+  const topBtn = document.querySelector('#install-button');
+  const dropBtn = document.querySelector('#dropdown-install-btn');
+  if (topBtn) topBtn.hidden = true;
+  if (dropBtn) dropBtn.hidden = isInstalled;
+}
+syncInstallButtons();
 
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   deferredPrompt = event;
-  sync();
+  syncInstallButtons();
 });
 window.addEventListener('appinstalled', () => {
   deferredPrompt = null;
-  if (button) button.hidden = true;
+  syncInstallButtons();
 });
-matchMedia('(display-mode: standalone)').addEventListener('change', sync);
+matchMedia('(display-mode: standalone)').addEventListener('change', syncInstallButtons);
 
 export async function installHelp() {
   if (deferredPrompt) {
@@ -22,6 +28,7 @@ export async function installHelp() {
     try {
       await prompt.prompt();
       await prompt.userChoice;
+      syncInstallButtons();
       return;
     } catch {}
   }
@@ -46,7 +53,7 @@ export async function installHelp() {
         <ol style="margin:6px 0 0;padding-left:18px">
           <li>Unggah seluruh file portal ini ke repositori <b>GitHub</b> dan aktifkan <b>GitHub Pages</b> (Settings → Pages → Branch <code>main</code>).</li>
           <li>Aplikasi ini sudah dilengkapi <code>manifest.webmanifest</code>, <code>sw.js</code>, dan ikon logo resolusi penuh (192px & 512px) di folder <code>assets/icons/</code>.</li>
-          <li>Buka <a href="https://www.pwabuilder.com" target="_blank" rel="noopener">pwabuilder.com</a>, masukkan URL GitHub Pages Anda, lalu pilih <b>Package for Stores → Android</b> untuk mengunduh <b>.APK</b> lengkap dengan logo Haura Institute, atau jalankan workflow <code>.github/workflows/build-apk.yml</code> di GitHub Actions!</li>
+          <li>Buka <a href="https://www.pwabuilder.com" target="_blank" rel="noopener">pwabuilder.com</a>, masukkan URL GitHub Pages Anda, lalu pilih <b>Package for Stores → Android</b> untuk mengunduh <b>.APK</b> lengkap dengan logo Haura Institute!</li>
         </ol>
       </div>
     </div>
@@ -54,8 +61,6 @@ export async function installHelp() {
   if (typeof dlg.showModal === 'function') dlg.showModal();
   else dlg.setAttribute('open', '');
 }
-
-button?.addEventListener('click', installHelp);
 
 const network = () => {
   const el = document.querySelector('#network-status');
