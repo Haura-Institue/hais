@@ -1,4 +1,4 @@
-// Backend client v6.0.0 — Hybrid Offline-First + Optimistic UI + Auto Image Compression + Fast Batching
+// Backend client v6.1.0 — Hybrid Offline-First + Optimistic UI + Auto Image Compression + Fast Batching
 import { createBridge, revive, selectRows } from './drive-client.js';
 import { driveConfig } from './drive-config.js';
 
@@ -18,6 +18,8 @@ let snapshotData = null;
 let currentRev = 0;
 let serverOffsetMs = 0;
 let onlineUidsMap = {};
+let dbConnectedFlag = false;
+
 try {
   const cachedSnap = JSON.parse(localStorage.getItem(SNAP_CACHE_KEY) || 'null');
   if (cachedSnap && typeof cachedSnap === 'object') {
@@ -133,7 +135,6 @@ function base64ToBlobUrl(base64, mime) {
   return URL.createObjectURL(blob);
 }
 
-/* Kompresi Gambar Otomatis agar upload ke Google Drive super cepat (< 1 detik) */
 async function compressImageFile(file, path = '') {
   if (!file || !file.type || !file.type.startsWith('image/')) return null;
   let maxDim = 1080;
@@ -222,8 +223,10 @@ async function refreshSnapshot(forceFull = false) {
     try {
       const args = (!forceFull && currentRev > 0 && snapshotData) ? { sinceRev: currentRev } : {};
       const data = await bridge.call('snapshot', args);
+      dbConnectedFlag = true;
       if (data?.notModified) {
         if (data.__serverTime) serverOffsetMs = Number(data.__serverTime) - Date.now();
+        notifySnapListeners();
         return snapshotData;
       }
       if (data) {
@@ -396,6 +399,7 @@ function openAccountModal(mode = 'login') {
 
 export const B = {
   configured: bridge.configured,
+  isDbConnected: () => dbConnectedFlag,
   serverNow: () => Date.now() + serverOffsetMs,
   getOnlineUids: () => onlineUidsMap,
   isUserOnline: (uid) => {
@@ -818,8 +822,8 @@ export const B = {
   async startEvaluation(evaluationId) {
     return bridge.call('startEvaluation', { evaluationId });
   },
-  async submitEvaluation(evaluationId, answers) {
-    const res = await bridge.call('submitEvaluation', { evaluationId, answers });
+  async submitEvaluation(evaluationId, answers, htmlResult = null) {
+    const res = await bridge.call('submitEvaluation', { evaluationId, answers, htmlResult });
     await refreshSnapshot(true);
     return res;
   },
