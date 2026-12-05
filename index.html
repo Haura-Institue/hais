@@ -27,6 +27,11 @@
     </nav>
   </div>
 </header>
+
+<div id="busy-indicator" class="busy-bar" hidden role="status" aria-live="polite">
+  <span class="spinner-dot"></span>
+  <span id="busy-text">Sedang memproses…</span>
+</div>
 <div id="network-status" class="notice offline" hidden>Mode offline aktif.</div>
 <div id="setup-status" class="notice" hidden></div>
 <div id="update-notice" class="notice" hidden>Pembaruan tersedia. <button type="button" id="update-button" class="button small">Perbarui</button></div>
@@ -43,13 +48,13 @@
       <div class="hero-copy">
         <span class="eyebrow">CENTER OF MEDICAL EXCELLENCE</span>
         <h1 id="hero-title">Tumbuh bersama.<br><em>Merawat lebih baik.</em></h1>
-        <p id="hero-description">Pelatihan keperawatan, komunitas Hai Link, modul digital, konsultasi klinis, dan bimbingan kompetensi dalam satu portal terpadu.</p>
+        <p id="hero-description">Pelatihan keperawatan, komunitas Hai Link, modul digital bersuara, konsultasi klinis, dan bimbingan kompetensi dalam satu portal terpadu.</p>
         <div class="actions">
           <button type="button" class="button gold" data-action="register">Daftar</button>
           <button type="button" class="button outline" data-action="login">Masuk</button>
           <button type="button" class="button light" data-action="open-charity">Celengan Amal</button>
         </div>
-        <p class="hero-note">Terintegrasi · Cepat · Responsif di semua perangkat</p>
+        <p class="hero-note">Terintegrasi · Cepat · Responsif Otomatis (HP, Tablet & Laptop)</p>
       </div>
       <div class="hero-visual">
         <img id="hero-logo" src="./assets/logo.png" alt="Haura Institute" width="240" height="240">
@@ -68,9 +73,9 @@
     </div>
     <section id="public-charity" class="panel" style="margin-top:20px" hidden></section>
     <div class="feature-grid">
-      <article><b>01 / Pelatihan & Sertifikasi</b><p>Pelatihan klinis terakreditasi, pendampingan PMK, serta sertifikat resmi berverifikasi QR.</p></article>
+      <article><b>01 / Pelatihan & Sertifikasi</b><p>Pelatihan klinis terakreditasi, pendampingan PMK, serta sertifikat resmi 2 lembar berverifikasi QR.</p></article>
       <article><b>02 / Komunitas Hai Link</b><p>Jejaring profesional antar anggota, berbagi informasi klinis, story harian, dan pesan langsung.</p></article>
-      <article><b>03 / Modul & Konsultasi</b><p>Modul digital interaktif dengan pembaca suara, evaluasi daring, konsultasi SBAR, dan katalog alkes.</p></article>
+      <article><b>03 / Modul Suara & PO Alkes</b><p>Modul digital interaktif dengan pembaca suara (Text-to-Voice), evaluasi daring, konsultasi SBAR, dan PO alkes.</p></article>
     </div>
   </section>
 
@@ -94,7 +99,7 @@
       <span class="footer-dot"> · </span>
       <button type="button" class="text-button" data-action="privacy">Ketentuan Layanan</button>
       <span class="footer-dot"> · </span>
-      <button type="button" class="text-button" data-action="install-help">Instal Aplikasi</button>
+      <button type="button" class="text-button" data-action="install-help">Instal Aplikasi & APK</button>
     </div>
   </div>
 </footer>
@@ -116,21 +121,21 @@
       <button type="button" id="tts-play-btn" class="button small gold" data-action="tts-toggle">🔊 Baca Suara</button>
       <button type="button" id="tts-pause-btn" class="button small light" data-action="tts-pause" hidden>⏸ Jeda</button>
       <button type="button" id="tts-stop-btn" class="button small danger" data-action="tts-stop" hidden>⏹ Stop</button>
-      <select id="tts-rate" aria-label="Kecepatan suara" style="padding:5px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px">
+      <select id="tts-rate" aria-label="Kecepatan suara" style="padding:5px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:34px;width:auto">
         <option value="0.85">0.85x</option>
         <option value="1" selected>1.0x</option>
-        <option value="1.2">1.2x</option>
-        <option value="1.45">1.45x</option>
+        <option value="1.15">1.15x</option>
+        <option value="1.35">1.35x</option>
       </select>
-      <select id="tts-voice" aria-label="Pilih suara" style="max-width:150px;padding:5px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px">
-        <option value="">Suara Otomatis</option>
+      <select id="tts-voice" aria-label="Pilih suara" style="max-width:175px;padding:5px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:34px;width:auto">
+        <option value="">Suara Indonesia Otomatis</option>
       </select>
       <button type="button" id="ebook-order-physical-btn" class="button small green" data-action="order-physical-from-reader" hidden>Pesan Cetak</button>
       <button type="button" class="button small light" data-action="toggle-fullscreen-ebook">Layar Penuh</button>
       <button type="button" class="button small danger" data-action="close-ebook">Tutup ✕</button>
     </div>
   </div>
-  <div id="tts-status-bar" style="display:none;background:#1e293b;color:#f8fafc;padding:5px 14px;font-size:12px;border-bottom:1px solid #334155"></div>
+  <div id="tts-status-bar" style="display:none;background:#1e293b;color:#f8fafc;padding:6px 14px;font-size:12.5px;border-bottom:1px solid #334155"></div>
   <iframe id="ebook-reader-frame" title="Pembaca Modul Digital" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" style="flex:1;width:100%;height:100%;border:0;background:#fff"></iframe>
 </div>
 
