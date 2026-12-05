@@ -118,8 +118,42 @@ function requireAdmin_(db, token) {
   return uid;
 }
 
+function doPost(e) {
+  try {
+    const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    const req = JSON.parse(raw);
+    const data = hauraRpc(req);
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: true, data: data }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: (err && err.message) ? err.message : String(err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function authorizeSetup() {
+  // Jalankan fungsi ini sekali di editor Apps Script untuk memberi izin akses Google Drive
+  const db = loadDb_();
+  Logger.log('Database siap. Total pengguna: ' + (db.users || []).length);
+}
+
 function doGet(e) {
   const p = (e && e.parameter) || {};
+  if (p.callback && p.req) {
+    const safeCb = String(p.callback).replace(/[^A-Za-z0-9_$.]/g, '');
+    try {
+      const req = JSON.parse(p.req);
+      const data = hauraRpc(req);
+      const out = safeCb + '(' + JSON.stringify({ ok: true, data: data }) + ');';
+      return ContentService.createTextOutput(out).setMimeType(ContentService.MimeType.JAVASCRIPT);
+    } catch (err) {
+      const msg = (err && err.message) ? err.message : String(err);
+      const out = safeCb + '(' + JSON.stringify({ ok: false, error: msg }) + ');';
+      return ContentService.createTextOutput(out).setMimeType(ContentService.MimeType.JAVASCRIPT);
+    }
+  }
   if (p.view === 'account') {
     return buildAccountHtml_(p.mode || 'login', p.channel || '', p.parentOrigin || '*');
   }
@@ -129,17 +163,17 @@ function doGet(e) {
 function buildBridgeHtml_(channel, parentOrigin) {
   const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><script>
     const CHANNEL = ${JSON.stringify(channel)};
-    const PARENT = ${JSON.stringify(parentOrigin || '*')};
-    window.parent.postMessage({ type: 'haura-ready', channel: CHANNEL }, '*');
+    const targetWin = window.top || window.parent;
+    targetWin.postMessage({ type: 'haura-ready', channel: CHANNEL }, '*');
     window.addEventListener('message', function(ev) {
       const d = ev.data;
       if (!d || d.channel !== CHANNEL || d.type !== 'haura-call') return;
       google.script.run
         .withSuccessHandler(function(res) {
-          window.parent.postMessage({ type: 'haura-result', channel: CHANNEL, id: d.id, ok: true, data: res }, '*');
+          targetWin.postMessage({ type: 'haura-result', channel: CHANNEL, id: d.id, ok: true, data: res }, '*');
         })
         .withFailureHandler(function(err) {
-          window.parent.postMessage({ type: 'haura-result', channel: CHANNEL, id: d.id, ok: false, error: (err && err.message) || String(err) }, '*');
+          targetWin.postMessage({ type: 'haura-result', channel: CHANNEL, id: d.id, ok: false, error: (err && err.message) || String(err) }, '*');
         })
         .hauraRpc(d.request);
     });
@@ -300,6 +334,15 @@ function hauraRpc(req) {
   const action = req.action;
   const args = req.args || {};
   const token = req.token || '';
+
+  if (action === 'ping') {
+    return { ok: true, serverTime: Date.now() };
+  }
+
+  if (action === 'accountAction') {
+    args.token = token;
+    return hauraAccountAction(args);
+  }
 
   if (action === 'fileRead' || action === 'fileReadBatch') {
     return handleFileRead_(action, args);
