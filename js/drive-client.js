@@ -1,4 +1,4 @@
-// Bridge Apps Script v6.1.1: Direct Fetch POST (kebal multi-login Google & blokir iframe) + Iframe Fallback
+// Bridge Apps Script v6.1.2: Triple-Layer Transport (Fetch POST + Zero-CORS JSONP + window.top Iframe Bridge)
 export function createBridge(config, currentUser) {
   const url = String(config.webAppUrl || '').trim();
   const configured = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url) && !url.includes('PASTE_URL');
@@ -15,7 +15,8 @@ export function createBridge(config, currentUser) {
       frame.referrerPolicy = 'no-referrer';
       const timeout = setTimeout(() => {
         readyPromise = null;
-        reject(new Error('Server Apps Script belum merespons. Pastikan deployment Web App diatur ke "Anyone" (Siapa saja).'));
+        frame.remove();
+        reject(new Error('Koneksi ke Google Apps Script gagal. Buka URL Web App Anda di tab baru untuk memastikan izin DriveApp sudah disetujui (Allow) dan akses deployment diatur ke "Anyone".'));
       }, 22000);
       window.addEventListener('message', event => {
         const d = event.data;
@@ -55,18 +56,52 @@ export function createBridge(config, currentUser) {
     });
   }
 
+  function callViaJsonp(request) {
+    return new Promise((resolve, reject) => {
+      const cbName = '__haura_cb_' + crypto.randomUUID().replace(/-/g, '');
+      const encoded = encodeURIComponent(JSON.stringify(request));
+      const fullUrl = `${url}?callback=${cbName}&req=${encoded}`;
+      if (fullUrl.length > 7500) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        return;
+      }
+      const script = document.createElement('script');
+      const cleanup = () => {
+        delete window[cbName];
+        script.remove();
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error('JSONP_TIMEOUT'));
+      }, 25000);
+      window[cbName] = (res) => {
+        clearTimeout(timer);
+        cleanup();
+        if (res && res.ok) resolve(res.data);
+        else reject(new Error(res?.error || 'Operasi gagal pada server.'));
+      };
+      script.onerror = () => {
+        clearTimeout(timer);
+        cleanup();
+        reject(new Error('JSONP_SCRIPT_ERROR'));
+      };
+      script.src = fullUrl;
+      document.head.appendChild(script);
+    });
+  }
+
   async function call(action, args = {}) {
     if (!configured) {
-      throw new Error('URL Web App Google Apps Script belum dikonfigurasi. Buka js/drive-config.js lalu isi webAppUrl dengan URL /exec hasil deploy Code.gs Anda.');
+      throw new Error('URL Web App Google Apps Script belum dikonfigurasi di js/drive-config.js.');
     }
     const user = currentUser();
     const token = user ? await user.getIdToken() : '';
     const request = { action, args, token };
 
-    // Jalur Utama: Direct Fetch POST text/plain (tanpa preflight CORS, bebas dari bug multi-akun Google iframe)
+    // Jalur 1: Direct Fetch POST text/plain
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 55000);
+      const timer = setTimeout(() => controller.abort(), 45000);
       const res = await fetch(url, {
         method: 'POST',
         redirect: 'follow',
@@ -80,22 +115,31 @@ export function createBridge(config, currentUser) {
       try {
         parsed = JSON.parse(text);
       } catch {
-        // Jika Apps Script mengembalikan halaman HTML error (misal belum deploy ulang atau akses belum Anyone)
-        if (/Maaf, saat ini tidak dapat membuka file|Sorry, unable to open the file|ServiceLogin/i.test(text)) {
-          throw new Error('Web App Apps Script tidak dapat diakses publik. Pastikan Code.gs sudah di-deploy ulang dengan akses "Anyone" (Siapa saja) dan URL /exec di js/drive-config.js sudah benar.');
+        if (/Maaf, saat ini tidak dapat membuka file|Sorry, unable to open the file|ServiceLogin|Authorization required/i.test(text)) {
+          throw new Error('AUTH_OR_ACCESS_ERROR');
         }
-        throw new Error('Respons server tidak valid. Pastikan Code.gs sudah di-deploy sebagai Web App.');
+        throw new Error('NON_JSON_RESPONSE');
       }
       if (parsed && typeof parsed === 'object') {
         if (parsed.ok) return parsed.data;
-        throw new Error(parsed.error || 'Operasi gagal pada server.');
+        throw new Error('SERVER_APP_ERROR:' + (parsed.error || 'Operasi gagal pada server.'));
       }
     } catch (fetchErr) {
-      // Fallback ke iframe postMessage hanya jika fetch gagal karena jaringan/CORS
-      if (/Web App Apps Script tidak dapat diakses|Respons server tidak valid|Operasi gagal|Email|Password|Sesi|Akses ditolak/i.test(String(fetchErr?.message || ''))) {
-        throw fetchErr;
+      const msg = String(fetchErr?.message || '');
+      if (msg.startsWith('SERVER_APP_ERROR:')) {
+        throw new Error(msg.slice('SERVER_APP_ERROR:'.length));
       }
-      return callViaIframe(request);
+      // Jalur 2: Zero-CORS JSONP GET (kebal blokir CORS redirect pada login, daftar, snapshot, mutate)
+      try {
+        return await callViaJsonp(request);
+      } catch (jsonpErr) {
+        const jMsg = String(jsonpErr?.message || '');
+        if (!['PAYLOAD_TOO_LARGE', 'JSONP_TIMEOUT', 'JSONP_SCRIPT_ERROR'].includes(jMsg)) {
+          throw jsonpErr;
+        }
+        // Jalur 3: window.top Iframe Bridge (untuk upload file besar)
+        return await callViaIframe(request);
+      }
     }
   }
 
