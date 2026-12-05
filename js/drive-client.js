@@ -1,11 +1,12 @@
-// Bridge Apps Script v6.1.0: komunikasi aman via postMessage + Auto Warm-Up
+// Bridge Apps Script v6.1.1: Direct Fetch POST (kebal multi-login Google & blokir iframe) + Iframe Fallback
 export function createBridge(config, currentUser) {
-  const configured = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(config.webAppUrl || '');
+  const url = String(config.webAppUrl || '').trim();
+  const configured = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url) && !url.includes('PASTE_URL');
   const channel = crypto.randomUUID(), pending = new Map();
   let target, origin, readyPromise;
 
-  function ready() {
-    if (!configured) return Promise.reject(new Error('Isi js/drive-config.js dengan URL Web App /exec.'));
+  function readyIframe() {
+    if (!configured) return Promise.reject(new Error('URL Web App Apps Script belum diisi di js/drive-config.js.'));
     if (readyPromise) return readyPromise;
     readyPromise = new Promise((resolve, reject) => {
       const frame = document.createElement('iframe');
@@ -14,8 +15,8 @@ export function createBridge(config, currentUser) {
       frame.referrerPolicy = 'no-referrer';
       const timeout = setTimeout(() => {
         readyPromise = null;
-        reject(new Error('Server belum merespons. Periksa koneksi internet atau konfigurasi Web App.'));
-      }, 30000);
+        reject(new Error('Server Apps Script belum merespons. Pastikan deployment Web App diatur ke "Anyone" (Siapa saja).'));
+      }, 22000);
       window.addEventListener('message', event => {
         const d = event.data;
         if (!d || d.channel !== channel) return;
@@ -35,33 +36,73 @@ export function createBridge(config, currentUser) {
         if (d.ok) p.resolve(d.data);
         else p.reject(new Error(d.error || 'Operasi gagal.'));
       });
-      frame.src = config.webAppUrl + '?channel=' + encodeURIComponent(channel) + '&parentOrigin=' + encodeURIComponent(location.origin);
+      frame.src = url + '?channel=' + encodeURIComponent(channel) + '&parentOrigin=' + encodeURIComponent(location.origin);
       document.body.append(frame);
     });
     return readyPromise;
   }
 
-  function warmUp() {
-    if (configured && navigator.onLine) {
-      if (document.body) ready().catch(() => {});
-      else window.addEventListener('DOMContentLoaded', () => ready().catch(() => {}), { once: true });
-    }
-  }
-  warmUp();
-
-  async function call(action, args = {}) {
-    await ready();
-    const user = currentUser();
-    const token = user ? await user.getIdToken() : '';
+  async function callViaIframe(request) {
+    await readyIframe();
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error('Waktu koneksi habis. Silakan coba lagi.'));
-      }, 65000);
+      }, 60000);
       pending.set(id, { resolve, reject, timer });
-      target.postMessage({ type: 'haura-call', channel, id, request: { action, args, token } }, origin);
+      target.postMessage({ type: 'haura-call', channel, id, request }, origin);
     });
+  }
+
+  async function call(action, args = {}) {
+    if (!configured) {
+      throw new Error('URL Web App Google Apps Script belum dikonfigurasi. Buka js/drive-config.js lalu isi webAppUrl dengan URL /exec hasil deploy Code.gs Anda.');
+    }
+    const user = currentUser();
+    const token = user ? await user.getIdToken() : '';
+    const request = { action, args, token };
+
+    // Jalur Utama: Direct Fetch POST text/plain (tanpa preflight CORS, bebas dari bug multi-akun Google iframe)
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 55000);
+      const res = await fetch(url, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(request),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      const text = await res.text();
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        // Jika Apps Script mengembalikan halaman HTML error (misal belum deploy ulang atau akses belum Anyone)
+        if (/Maaf, saat ini tidak dapat membuka file|Sorry, unable to open the file|ServiceLogin/i.test(text)) {
+          throw new Error('Web App Apps Script tidak dapat diakses publik. Pastikan Code.gs sudah di-deploy ulang dengan akses "Anyone" (Siapa saja) dan URL /exec di js/drive-config.js sudah benar.');
+        }
+        throw new Error('Respons server tidak valid. Pastikan Code.gs sudah di-deploy sebagai Web App.');
+      }
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.ok) return parsed.data;
+        throw new Error(parsed.error || 'Operasi gagal pada server.');
+      }
+    } catch (fetchErr) {
+      // Fallback ke iframe postMessage hanya jika fetch gagal karena jaringan/CORS
+      if (/Web App Apps Script tidak dapat diakses|Respons server tidak valid|Operasi gagal|Email|Password|Sesi|Akses ditolak/i.test(String(fetchErr?.message || ''))) {
+        throw fetchErr;
+      }
+      return callViaIframe(request);
+    }
+  }
+
+  function warmUp() {
+    if (configured && navigator.onLine) {
+      call('ping', {}).catch(() => {});
+    }
   }
 
   return { configured, call, warmUp };
