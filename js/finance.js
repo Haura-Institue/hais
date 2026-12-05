@@ -71,10 +71,14 @@ export const HauraFinance = {
       pendingAmount
     };
   },
-  canAccessChat(user, _enrollments = [], isAdmin = false) {
+  canAccessChat(user, _enrollments = [], isAdmin = false, _settings = {}, serverTimeMs = Date.now()) {
     if (isAdmin) return true;
     if (!user || user.status !== 'approved') return false;
-    return user.chatAccess === true || user.effectiveChatAccess === true;
+    const hasAccess = user.chatAccess === true || user.effectiveChatAccess === true;
+    if (!hasAccess) return false;
+    const exp = Number(user.chatExpiresAtMs || 0);
+    if (exp > 0 && exp <= Number(serverTimeMs || Date.now())) return false;
+    return true;
   },
   checkSubscriptionGate(user, settings = {}, serverTimeMs = Date.now(), isAdmin = false) {
     const gate = settings?.subscriptionGate || {};
