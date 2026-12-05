@@ -22,6 +22,44 @@ const fmtTimeAgo = d => {
   return dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
 };
 
+/* ============================================================================
+   AUTOMATIC DEVICE MODE DETECTOR (HP, TABLET, LAPTOP)
+   ============================================================================ */
+function syncDeviceMode() {
+  const w = window.innerWidth || document.documentElement.clientWidth || 1024;
+  const mode = w <= 640 ? 'mobile' : w <= 1024 ? 'tablet' : 'desktop';
+  document.documentElement.dataset.device = mode;
+  if (document.body) document.body.dataset.device = mode;
+}
+syncDeviceMode();
+window.addEventListener('resize', syncDeviceMode, { passive: true });
+
+/* ============================================================================
+   GLOBAL BUSY / PROCESSING INDICATOR (POIN 10)
+   ============================================================================ */
+let busyDepth = 0;
+function setBusy(active, text = 'Sedang memproses…') {
+  const bar = $('#busy-indicator');
+  const lbl = $('#busy-text');
+  if (active) {
+    busyDepth++;
+    if (lbl) lbl.textContent = text;
+    if (bar) bar.hidden = false;
+  } else {
+    busyDepth = Math.max(0, busyDepth - 1);
+    if (busyDepth === 0 && bar) bar.hidden = true;
+  }
+}
+
+async function withBusy(text, fn) {
+  setBusy(true, text);
+  try {
+    return await fn();
+  } finally {
+    setBusy(false);
+  }
+}
+
 const state = {
   user: null,
   profile: null,
@@ -49,11 +87,14 @@ const state = {
   activeChatUid: '',
   activeDirectPeerUid: '',
   selectedIdCardUid: '',
+  certSelectedBatch: '',
+  certSelectedProgramId: '',
+  certConfigProgramId: '',
+  finSelectedBatch: '',
   bannerIdx: 0,
   dropdownOpen: false,
   activeExam: null,
   examAnswers: {},
-  examTimer: null,
   unsubs: []
 };
 
@@ -128,6 +169,37 @@ function avatarHtml(userObj, size = 40, extraClass = '') {
   return `<div class="${esc(extraClass)}" style="width:${size}px;height:${size}px;border-radius:50%;background:var(--navy);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:${Math.max(12, Math.round(size * 0.36))}px;flex-shrink:0">${esc(initialsOf(name))}</div>`;
 }
 
+/* ============================================================================
+   MASTER ANGKATAN HELPER (POIN 10: BUAT ANGKATAN DULU -> DROPDOWN DI SEMUA FORM)
+   ============================================================================ */
+function getAllBatches() {
+  const cmsBatches = Array.isArray(state.settings?.batches) ? state.settings.batches : [];
+  const names = new Set();
+  cmsBatches.forEach(b => {
+    const nm = typeof b === 'string' ? b.trim() : String(b?.name || '').trim();
+    if (nm) names.add(nm);
+  });
+  state.users.forEach(u => {
+    const nm = String(u.batch || '').trim();
+    if (nm) names.add(nm);
+  });
+  return [...names];
+}
+
+function renderBatchOptionsHtml(selected = '', includeEmptyLabel = '-- Pilih Angkatan --', includeAllOption = false) {
+  const batches = getAllBatches();
+  let html = '';
+  if (includeAllOption) {
+    html += `<option value="ALL" ${selected === 'ALL' ? 'selected' : ''}>Semua Angkatan (ALL)</option>`;
+  } else if (includeEmptyLabel) {
+    html += `<option value="">${esc(includeEmptyLabel)}</option>`;
+  }
+  batches.forEach(b => {
+    html += `<option value="${esc(b)}" ${selected === b ? 'selected' : ''}>${esc(b)}</option>`;
+  });
+  return html;
+}
+
 function toEmbedVideoUrl(url) {
   const raw = String(url || '').trim();
   if (!raw) return '';
@@ -139,7 +211,7 @@ function toEmbedVideoUrl(url) {
 }
 
 /* ============================================================================
-   TOP NAVIGATION BAR (FACEBOOK-STYLE DROPDOWN + MASUK / DAFTAR)
+   TOP NAVIGATION BAR (POIN 11: DROPDOWN POJOK KANAN + FOTO BIODATA OTOMATIS)
    ============================================================================ */
 function renderAuthNav() {
   const nav = $('#auth-nav');
@@ -160,23 +232,23 @@ function renderAuthNav() {
     <div class="account-dropdown">
       <button type="button" class="account-trigger" data-action="toggle-account-menu" aria-expanded="${state.dropdownOpen ? 'true' : 'false'}">
         ${p.photoPath
-          ? `<img data-img-path="${esc(p.photoPath)}" src="./assets/logo.png" alt="" class="account-avatar-mini">`
+          ? `<img data-img-path="${esc(p.photoPath)}" src="./assets/logo.png" alt="Profil" class="account-avatar-mini">`
           : `<span class="account-avatar-mini">${esc(initialsOf(displayName))}</span>`}
         <span class="account-trigger-name">${esc(shortName)}</span>
         <span style="font-size:11px;opacity:.85">▾</span>
       </button>
       <div id="account-dropdown-menu" class="account-menu" ${state.dropdownOpen ? '' : 'hidden'}>
         <div class="account-menu-header">
-          ${avatarHtml(p, 44, 'avatar-fallback')}
+          ${avatarHtml(p, 46, 'avatar-fallback')}
           <div style="min-width:0;flex:1">
             <div style="font-weight:800;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(displayName)}</div>
             <div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.institution || (state.isAdmin ? 'Administrator' : 'Peserta'))}</div>
           </div>
         </div>
-        <button type="button" class="account-menu-item" data-action="nav-tab" data-tab="hailink">🌐 Hai Link (Komunitas)</button>
-        <button type="button" class="account-menu-item" data-action="nav-tab" data-tab="directchat">💬 Pesan ${unreadDm ? `<span class="badge">${unreadDm}</span>` : ''}</button>
-        <button type="button" class="account-menu-item" data-action="nav-tab" data-tab="profile">👤 Biodata & Foto</button>
+        <button type="button" class="account-menu-item" data-action="nav-tab" data-tab="profile">👤 Biodata & Pas Foto 3×4</button>
         <button type="button" class="account-menu-item" data-action="nav-tab" data-tab="idcard">🪪 ID Card & Pengaturan</button>
+        ${!state.isAdmin ? `<button type="button" class="account-menu-item" data-action="nav-tab" data-tab="certificates">🎓 Sertifikat Saya</button>` : ''}
+        <button type="button" class="account-menu-item" data-action="nav-tab" data-tab="directchat">💬 Pesan Langsung ${unreadDm ? `<span class="badge">${unreadDm}</span>` : ''}</button>
         <button type="button" class="account-menu-item" data-action="change-password">🔑 Ganti Password</button>
         ${state.isAdmin ? `<button type="button" class="account-menu-item" data-action="open-backup-modal">💾 Backup & Restore Data</button>` : ''}
         <div class="account-menu-divider"></div>
@@ -241,11 +313,11 @@ async function renderPublic() {
     const activeB = banners[state.bannerIdx];
     const bUrl = await resolveImg(activeB.imagePath || activeB.url);
     $('#banner-track').innerHTML = `
-      <div style="position:relative;height:260px;background:#082740">
+      <div style="position:relative;height:250px;background:#082740">
         ${bUrl ? `<img src="${esc(bUrl)}" alt="${esc(activeB.title || '')}" style="width:100%;height:100%;object-fit:cover;opacity:.85">` : ''}
-        <div style="position:absolute;inset:0;background:linear-gradient(90deg,rgba(8,39,64,.82),rgba(8,39,64,.25));display:flex;flex-direction:column;justify-content:center;padding:24px 52px;color:#fff">
-          <h3 style="margin:0 0 6px;font-size:22px">${esc(activeB.title || 'Haura Institute')}</h3>
-          <p style="margin:0;max-width:520px;font-size:14px;color:#e2e8f0">${esc(activeB.caption || '')}</p>
+        <div style="position:absolute;inset:0;background:linear-gradient(90deg,rgba(8,39,64,.82),rgba(8,39,64,.25));display:flex;flex-direction:column;justify-content:center;padding:24px 48px;color:#fff">
+          <h3 style="margin:0 0 6px;font-size:21px">${esc(activeB.title || 'Haura Institute')}</h3>
+          <p style="margin:0;max-width:520px;font-size:13.5px;color:#e2e8f0">${esc(activeB.caption || '')}</p>
         </div>
       </div>
     `;
@@ -308,7 +380,7 @@ async function renderPublic() {
 }
 
 /* ============================================================================
-   PORTAL UTAMA & TABS
+   PORTAL UTAMA & TABS (CLEAN & ORGANIZED)
    ============================================================================ */
 function renderPortal() {
   const landing = $('#landing-view');
@@ -342,19 +414,18 @@ function renderPortal() {
   const onlineCount = Object.keys(B.getOnlineUids()).filter(uid => uid !== state.user.uid && B.isUserOnline(uid)).length;
 
   $('#portal-heading').innerHTML = `
-    <div class="panel" style="margin-top:14px;padding:16px 20px">
+    <div class="panel" style="margin-top:12px;padding:12px 16px">
       <div class="row spread" style="flex-wrap:wrap">
         <div class="row">
-          ${avatarHtml(p, 52)}
+          ${avatarHtml(p, 46)}
           <div>
-            <h2 style="margin:0;font-size:18px;color:var(--navy)">${esc(p.fullTitleName || p.name || state.user.email)}</h2>
-            <div style="font-size:12.5px;color:var(--muted)">${esc(p.institution || 'Haura Institute')} ${p.batch ? `· Angkatan ${esc(p.batch)}` : ''} · <span class="status ${isApproved ? 'approved' : 'pending'}">${state.isAdmin ? 'Admin' : (isApproved ? 'Aktif' : 'Menunggu Persetujuan')}</span></div>
+            <h2 style="margin:0;font-size:16.5px;color:var(--navy)">${esc(p.fullTitleName || p.name || state.user.email)}</h2>
+            <div style="font-size:12px;color:var(--muted)">${esc(p.institution || 'Haura Institute')} ${p.batch ? `· Angkatan ${esc(p.batch)}` : ''} · <span class="status ${isApproved ? 'approved' : 'pending'}">${state.isAdmin ? 'Admin' : (isApproved ? 'Aktif' : 'Menunggu Persetujuan')}</span></div>
           </div>
         </div>
         <div class="row" style="flex-wrap:wrap">
           <span class="pill" style="background:#dcfce7;color:#166534">● ${onlineCount} Online</span>
-          <button type="button" class="button small outline" data-action="nav-tab" data-tab="idcard">🪪 ID Card</button>
-          <button type="button" class="button small light" data-action="nav-tab" data-tab="profile">👤 Biodata</button>
+          <button type="button" class="button small light" data-action="sync-now" title="Segarkan Data">🔄 Sinkron</button>
         </div>
       </div>
     </div>
@@ -364,16 +435,17 @@ function renderPortal() {
   if (!isApproved) {
     $('#tabs').innerHTML = `<button type="button" aria-selected="true">Menunggu Verifikasi</button>`;
     $('#portal-content').innerHTML = `
-      <div class="card" style="text-align:center;padding:28px">
+      <div class="card" style="text-align:center;padding:24px">
         <h3>Akun Sedang Diverifikasi</h3>
-        <p class="muted">Pendaftaran Anda telah diterima dan sedang ditinjau oleh Admin Haura Institute. Silakan lengkapi biodata sambil menunggu aktivasi akun.</p>
-        <div style="max-width:480px;margin:18px auto;text-align:left" id="pending-profile-box"></div>
+        <p class="muted">Pendaftaran Anda telah diterima dan sedang ditinjau oleh Admin Haura Institute. Silakan lengkapi biodata dan pas foto 3×4 sambil menunggu aktivasi.</p>
+        <div style="max-width:520px;margin:16px auto;text-align:left" id="pending-profile-box"></div>
       </div>
     `;
     renderProfileTab($('#pending-profile-box'));
     return;
   }
 
+  // Tab utama bersih & fokus pada alur kegiatan (Biodata, ID Card, Password ada di dropdown pojok kanan)
   const tabs = state.isAdmin ? [
     { id: 'hailink', label: '🌐 Hai Link' },
     { id: 'directchat', label: `💬 Pesan${unreadDm ? ` (${unreadDm})` : ''}` },
@@ -381,12 +453,11 @@ function renderPortal() {
     { id: 'admin-programs', label: '📚 Program' },
     { id: 'admin-finance', label: '💰 Keuangan' },
     { id: 'admin-certs', label: '🎓 Sertifikat' },
-    { id: 'idcard', label: '🪪 ID Card' },
     { id: 'admin-evals', label: '📝 Evaluasi' },
     { id: 'admin-ebooks', label: '📖 Modul & E-Book' },
-    { id: 'admin-alkes', label: '🩺 Alkes & Produk' },
+    { id: 'admin-alkes', label: '🩺 Katalog & PO Alkes' },
     { id: 'chat', label: '🏥 Konsultasi SBAR' },
-    { id: 'admin-cms', label: '⚙️ Pengaturan & Backup' }
+    { id: 'admin-cms', label: '⚙️ Pengaturan Portal' }
   ] : [
     { id: 'hailink', label: '🌐 Hai Link' },
     { id: 'directchat', label: `💬 Pesan${unreadDm ? ` (${unreadDm})` : ''}` },
@@ -394,13 +465,15 @@ function renderPortal() {
     { id: 'evaluations', label: '📝 Evaluasi' },
     { id: 'ebooks', label: '📖 Modul & E-Book' },
     { id: 'certificates', label: '🎓 Sertifikat' },
-    { id: 'idcard', label: '🪪 ID Card' },
-    { id: 'alkes', label: '🩺 Alkes & Produk' },
-    { id: 'chat', label: '🏥 Konsultasi SBAR' },
-    { id: 'profile', label: '👤 Biodata' }
+    { id: 'alkes', label: '🩺 Alkes & PO' },
+    { id: 'chat', label: '🏥 Konsultasi SBAR' }
   ];
 
-  if (!tabs.some(t => t.id === state.tab)) state.tab = tabs[0].id;
+  const extraViews = ['profile', 'idcard'];
+  if (!tabs.some(t => t.id === state.tab) && !extraViews.includes(state.tab)) {
+    state.tab = tabs[0].id;
+  }
+
   $('#tabs').innerHTML = tabs.map(t => `<button type="button" data-action="nav-tab" data-tab="${t.id}" aria-selected="${state.tab === t.id}">${esc(t.label)}</button>`).join('');
 
   const el = $('#portal-content');
@@ -427,7 +500,7 @@ function renderPortal() {
 }
 
 /* ============================================================================
-   HAI LINK — KOMUNITAS SOSIAL MEDIA (BANNER FB, STORY 24 JAM, STATUS & FEED)
+   HAI LINK — KOMUNITAS SOSIAL MEDIA
    ============================================================================ */
 function renderHaiLinkTab(el) {
   const p = state.profile || {};
@@ -442,7 +515,6 @@ function renderHaiLinkTab(el) {
 
   const approvedPeers = state.users.filter(u => u.status === 'approved');
   const onlinePeers = approvedPeers.filter(u => B.isUserOnline(u.id));
-  const batches = [...new Set(approvedPeers.map(u => String(u.batch || '').trim()).filter(Boolean))];
 
   el.innerHTML = `
     <div class="hailink-profile-card">
@@ -460,9 +532,9 @@ function renderHaiLinkTab(el) {
             ? `<img data-img-path="${esc(p.photoPath)}" src="./assets/logo.png" alt="" class="hailink-avatar">`
             : `<div class="hailink-avatar">${esc(initialsOf(p.fullTitleName || p.name))}</div>`}
           <div style="padding-bottom:4px">
-            <h2 style="margin:0;font-size:20px;color:var(--navy)">${esc(p.fullTitleName || p.name || 'Anggota Haura')}</h2>
-            <div style="font-size:13px;color:var(--muted)">${esc(p.institution || 'Haura Institute')} ${p.batch ? `· Angkatan ${esc(p.batch)}` : ''}</div>
-            <div style="font-size:13.5px;margin-top:4px;color:var(--text)">${esc(p.bio || 'Anggota komunitas Hai Link — Haura Institute')}</div>
+            <h2 style="margin:0;font-size:19px;color:var(--navy)">${esc(p.fullTitleName || p.name || 'Anggota Haura')}</h2>
+            <div style="font-size:12.5px;color:var(--muted)">${esc(p.institution || 'Haura Institute')} ${p.batch ? `· Angkatan ${esc(p.batch)}` : ''}</div>
+            <div style="font-size:13px;margin-top:4px;color:var(--text)">${esc(p.bio || 'Anggota komunitas Hai Link — Haura Institute')}</div>
           </div>
         </div>
         <div class="row" style="flex-wrap:wrap">
@@ -480,7 +552,7 @@ function renderHaiLinkTab(el) {
       <button type="button" class="story-card" data-action="open-story-composer">
         <div class="story-mini-avatar" style="background:var(--gold);color:var(--navy)">+</div>
         <div>
-          <strong style="font-size:12.5px;display:block">Buat Story</strong>
+          <strong style="font-size:12px;display:block">Buat Story</strong>
           <small style="font-size:10.5px;opacity:.85">Foto / Status</small>
         </div>
       </button>
@@ -496,65 +568,11 @@ function renderHaiLinkTab(el) {
       `).join('')}
     </div>
 
-    <div class="card" style="padding:10px 14px;margin-bottom:14px">
-      <div style="font-size:12.5px;font-weight:700;color:var(--navy);margin-bottom:8px">Anggota Aktif (${onlinePeers.length} Online)</div>
-      <div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:4px">
-        ${approvedPeers.slice(0, 24).map(peer => {
-          const isOn = B.isUserOnline(peer.id);
-          return `
-            <button type="button" data-action="start-direct-chat" data-uid="${esc(peer.id)}" style="background:none;border:0;cursor:pointer;text-align:center;min-width:68px;padding:2px">
-              <div style="position:relative;display:inline-block">
-                ${avatarHtml(peer, 42)}
-                <span class="online-dot ${isOn ? 'on' : ''}" style="position:absolute;right:0;bottom:0"></span>
-              </div>
-              <div style="font-size:11px;font-weight:600;color:var(--text);max-width:68px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px">${esc(String(peer.name || '').split(' ')[0])}</div>
-            </button>
-          `;
-        }).join('')}
-      </div>
-    </div>
-
-    ${state.isAdmin ? `
-      <details style="margin-bottom:14px;border-color:#fecaca;background:#fff5f5">
-        <summary style="color:#991b1b">🛡️ Moderasi Konten Hai Link (Admin)</summary>
-        <div class="grid-3" style="margin-top:12px">
-          <form data-form="admin-del-user-posts" class="card" style="margin:0">
-            <label style="font-size:12px;font-weight:700">Hapus Per Akun</label>
-            <select name="targetUid" required style="margin:6px 0">
-              <option value="">-- Pilih Akun --</option>
-              ${approvedPeers.map(u => `<option value="${esc(u.id)}">${esc(u.fullTitleName || u.name)}</option>`).join('')}
-            </select>
-            <label style="font-size:12px;display:flex;align-items:center;gap:6px;margin-bottom:8px"><input type="checkbox" name="onlyStories"> Hanya Story saja</label>
-            <button type="submit" class="button small danger" style="width:100%">Hapus Konten Akun</button>
-          </form>
-          <form data-form="admin-del-batch-posts" class="card" style="margin:0">
-            <label style="font-size:12px;font-weight:700">Hapus Per Angkatan</label>
-            <select name="batch" required style="margin:6px 0">
-              <option value="">-- Pilih Angkatan --</option>
-              ${batches.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}
-            </select>
-            <label style="font-size:12px;display:flex;align-items:center;gap:6px;margin-bottom:8px"><input type="checkbox" name="onlyStories"> Hanya Story saja</label>
-            <button type="submit" class="button small danger" style="width:100%">Hapus Konten Angkatan</button>
-          </form>
-          <div class="card" style="margin:0;display:flex;flex-direction:column;justify-content:space-between">
-            <div>
-              <strong style="font-size:12px">Hapus Kolektif</strong>
-              <p class="muted" style="font-size:11.5px;margin:4px 0 8px">Bersihkan seluruh story atau seluruh kiriman komunitas.</p>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:6px">
-              <button type="button" class="button small outline" data-action="admin-del-collective-stories">Hapus Semua Story</button>
-              <button type="button" class="button small danger" data-action="admin-del-collective-all">Hapus Semua Post & Story</button>
-            </div>
-          </div>
-        </div>
-      </details>
-    ` : ''}
-
     <form data-form="hailink-post" class="card" style="margin-bottom:16px">
       <div class="row" style="align-items:flex-start">
-        ${avatarHtml(p, 42)}
+        ${avatarHtml(p, 40)}
         <div style="flex:1">
-          <textarea name="text" rows="2" placeholder="Bagikan informasi klinis, pengalaman praktik, atau status hari ini…" style="min-height:68px"></textarea>
+          <textarea name="text" rows="2" placeholder="Bagikan informasi klinis, pengalaman praktik, atau status hari ini…" style="min-height:64px"></textarea>
           <div class="row spread" style="margin-top:8px;flex-wrap:wrap">
             <label class="button small light" style="cursor:pointer;margin:0">
               🖼️ Tambah Foto
@@ -579,10 +597,10 @@ function renderHaiLinkTab(el) {
           <article class="feed-card">
             <div class="row spread">
               <div class="row">
-                ${avatarHtml({ name: post.authorName, photoPath: post.authorPhotoPath }, 42)}
+                ${avatarHtml({ name: post.authorName, photoPath: post.authorPhotoPath }, 40)}
                 <div>
-                  <strong style="font-size:14.5px;color:var(--navy)">${esc(post.authorName)}</strong>
-                  <div style="font-size:12px;color:var(--muted)">${esc(post.authorInstitution || 'Haura Institute')} ${post.authorBatch ? `· ${esc(post.authorBatch)}` : ''} · ${fmtTimeAgo(post.createdAt)}</div>
+                  <strong style="font-size:14px;color:var(--navy)">${esc(post.authorName)}</strong>
+                  <div style="font-size:11.5px;color:var(--muted)">${esc(post.authorInstitution || 'Haura Institute')} ${post.authorBatch ? `· ${esc(post.authorBatch)}` : ''} · ${fmtTimeAgo(post.createdAt)}</div>
                 </div>
               </div>
               <div class="row">
@@ -590,7 +608,7 @@ function renderHaiLinkTab(el) {
                 ${canDel ? `<button type="button" class="button small danger" data-action="delete-community-post" data-id="${esc(post.id)}" title="Hapus">🗑️</button>` : ''}
               </div>
             </div>
-            ${post.text ? `<p style="margin:12px 0 0;white-space:pre-line;font-size:14.5px">${esc(post.text)}</p>` : ''}
+            ${post.text ? `<p style="margin:10px 0 0;white-space:pre-line;font-size:14px">${esc(post.text)}</p>` : ''}
             ${post.imagePath ? `<img class="feed-image" data-img-path="${esc(post.imagePath)}" src="./assets/logo.png" alt="Foto kiriman">` : ''}
             <div class="feed-actions">
               <button type="button" class="feed-action-btn ${liked ? 'liked' : ''}" data-action="toggle-like" data-id="${esc(post.id)}">
@@ -603,15 +621,15 @@ function renderHaiLinkTab(el) {
             ${comments.length ? `
               <div style="margin-top:10px;padding-top:8px;border-top:1px solid #f1f5f9;display:flex;flex-direction:column;gap:6px">
                 ${comments.map(c => `
-                  <div style="background:#f8fafc;padding:8px 12px;border-radius:10px;font-size:13px">
+                  <div style="background:#f8fafc;padding:7px 11px;border-radius:10px;font-size:12.5px">
                     <strong style="color:var(--navy)">${esc(c.authorName)}</strong> <small class="muted">· ${fmtTimeAgo(c.createdAt)}</small>
                     <div style="margin-top:2px">${esc(c.text)}</div>
                   </div>
                 `).join('')}
               </div>
             ` : ''}
-            <form data-form="comment-post" data-id="${esc(post.id)}" class="row" style="margin-top:10px">
-              <input name="text" placeholder="Tulis komentar…" required maxlength="1000" style="min-height:38px;padding:7px 12px;font-size:13.5px">
+            <form data-form="comment-post" data-id="${esc(post.id)}" class="row" style="margin-top:8px">
+              <input name="text" placeholder="Tulis komentar…" required maxlength="1000" style="min-height:38px;padding:7px 12px;font-size:13px">
               <button type="submit" class="button small navy" style="min-height:38px">Kirim</button>
             </form>
           </article>
@@ -622,7 +640,7 @@ function renderHaiLinkTab(el) {
 }
 
 /* ============================================================================
-   PESAN ANTAR AKUN (ONLINE STATUS + READ RECEIPTS ✓✓)
+   PESAN ANTAR AKUN
    ============================================================================ */
 function renderDirectChatTab(el) {
   const myUid = state.user.uid;
@@ -635,9 +653,7 @@ function renderDirectChatTab(el) {
       return String(a.name || '').localeCompare(String(b.name || ''));
     });
 
-  if (!state.activeDirectPeerUid && peers.length) {
-    state.activeDirectPeerUid = peers[0].id;
-  }
+  if (!state.activeDirectPeerUid && peers.length) state.activeDirectPeerUid = peers[0].id;
   const activePeer = peers.find(u => u.id === state.activeDirectPeerUid) || null;
   if (activePeer) B.markDirectRead(activePeer.id);
 
@@ -662,12 +678,12 @@ function renderDirectChatTab(el) {
             return `
               <button type="button" class="chat-peer-btn ${peer.id === state.activeDirectPeerUid ? 'active' : ''}" data-action="select-direct-peer" data-uid="${esc(peer.id)}" data-name="${esc((peer.fullTitleName || peer.name || '').toLowerCase())}">
                 <div style="position:relative">
-                  ${avatarHtml(peer, 38)}
+                  ${avatarHtml(peer, 36)}
                   <span class="online-dot ${isOn ? 'on' : ''}" style="position:absolute;right:0;bottom:0"></span>
                 </div>
                 <div style="min-width:0;flex:1">
                   <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(peer.fullTitleName || peer.name)}</div>
-                  <div style="font-size:11px;color:${isOn ? '#16a34a' : 'var(--muted)'}">${isOn ? 'Online' : (peer.lastSeenMs ? `Aktif ${fmtTimeAgo(new Date(peer.lastSeenMs))}` : (peer.institution || 'Offline'))}</div>
+                  <div style="font-size:11px;color:${isOn ? '#16a34a' : 'var(--muted)'}">${isOn ? 'Online' : (peer.institution || 'Offline')}</div>
                 </div>
                 ${unread ? `<span class="badge">${unread}</span>` : ''}
               </button>
@@ -678,11 +694,11 @@ function renderDirectChatTab(el) {
 
       <div class="chat-thread-box">
         ${activePeer ? `
-          <div style="padding:12px 14px;border-bottom:1px solid var(--border);background:#fff;display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div style="padding:10px 14px;border-bottom:1px solid var(--border);background:#fff;display:flex;align-items:center;justify-content:space-between;gap:10px">
             <div class="row">
-              ${avatarHtml(activePeer, 38)}
+              ${avatarHtml(activePeer, 36)}
               <div>
-                <strong style="font-size:14.5px;display:block">${esc(activePeer.fullTitleName || activePeer.name)}</strong>
+                <strong style="font-size:14px;display:block">${esc(activePeer.fullTitleName || activePeer.name)}</strong>
                 <small style="color:${B.isUserOnline(activePeer.id) ? '#16a34a' : 'var(--muted)'};font-weight:600">
                   ${B.isUserOnline(activePeer.id) ? '● Online' : `Offline · ${activePeer.institution || 'Haura Institute'}`}
                 </small>
@@ -696,7 +712,7 @@ function renderDirectChatTab(el) {
               return `
                 <div class="chat-bubble ${mine ? 'mine' : 'theirs'}">
                   ${m.text ? `<div style="white-space:pre-line">${esc(m.text)}</div>` : ''}
-                  ${m.imagePath ? `<img data-img-path="${esc(m.imagePath)}" src="./assets/logo.png" alt="Lampiran" style="max-width:220px;border-radius:8px;margin-top:6px">` : ''}
+                  ${m.imagePath ? `<img data-img-path="${esc(m.imagePath)}" src="./assets/logo.png" alt="Lampiran" style="max-width:210px;border-radius:8px;margin-top:6px">` : ''}
                   <div class="chat-meta">
                     <span>${fmtTimeAgo(m.createdAt)}</span>
                     ${mine ? `<span class="read-tick ${isRead ? 'read' : ''}">${isRead ? '✓✓ Dibaca' : '✓ Terkirim'}</span>` : ''}
@@ -733,7 +749,7 @@ function renderDirectChatTab(el) {
 }
 
 /* ============================================================================
-   KONSULTASI SBAR (TERKUNCI SAMPAI BERLANGGANAN)
+   KONSULTASI SBAR
    ============================================================================ */
 function renderChatTab(el) {
   const p = state.profile || {};
@@ -747,24 +763,21 @@ function renderChatTab(el) {
 
     el.innerHTML = `
       <div class="panel-heading"><h2>Konsultasi Klinis SBAR</h2><span class="status rejected">🔒 Terkunci</span></div>
-      <div class="card" style="max-width:560px;margin:16px auto;text-align:center;padding:24px">
-        <div style="font-size:40px;margin-bottom:8px">🔒</div>
+      <div class="card" style="max-width:540px;margin:16px auto;text-align:center;padding:22px">
+        <div style="font-size:38px;margin-bottom:8px">🔒</div>
         <h3 style="margin:0 0 8px;color:var(--navy)">Layanan Konsultasi Terkunci</h3>
-        <p class="muted" style="margin:0 0 16px">Aktifkan paket langganan konsultasi klinis SBAR bersama instruktur Haura Institute untuk membuka akses diskusi.</p>
-        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:14px;margin-bottom:16px">
-          <div style="font-size:13px;color:var(--muted)">Biaya Langganan (${esc(dur)})</div>
-          <div style="font-size:24px;font-weight:800;color:var(--green)">${money(fee)}</div>
+        <p class="muted" style="margin:0 0 14px">Aktifkan paket langganan konsultasi klinis SBAR bersama instruktur Haura Institute.</p>
+        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px;margin-bottom:14px">
+          <div style="font-size:12.5px;color:var(--muted)">Biaya Langganan (${esc(dur)})</div>
+          <div style="font-size:22px;font-weight:800;color:var(--green)">${money(fee)}</div>
         </div>
-        ${cms.qrisPath ? `<img data-img-path="${esc(cms.qrisPath)}" src="./assets/logo.png" alt="QRIS Pembayaran" style="max-width:220px;border-radius:12px;border:1px solid var(--border);margin:0 auto 12px;display:block">` : ''}
-        ${cms.paymentInfo ? `<div style="background:#f8fafc;padding:10px;border-radius:10px;font-size:13px;margin-bottom:14px;white-space:pre-line">${esc(cms.paymentInfo)}</div>` : ''}
+        ${cms.qrisPath ? `<img data-img-path="${esc(cms.qrisPath)}" src="./assets/logo.png" alt="QRIS" style="max-width:210px;border-radius:12px;border:1px solid var(--border);margin:0 auto 12px;display:block">` : ''}
+        ${cms.paymentInfo ? `<div style="background:#f8fafc;padding:10px;border-radius:10px;font-size:13px;margin-bottom:12px;white-space:pre-line">${esc(cms.paymentInfo)}</div>` : ''}
         ${pendingPay ? `
           <div class="status pending" style="padding:10px 16px;font-size:13px">Bukti pembayaran Anda sedang diverifikasi Admin.</div>
         ` : `
           <form data-form="subscribe-chat" style="text-align:left">
-            <div class="field">
-              <label>Unggah Bukti Pembayaran (JPG/PNG)</label>
-              <input type="file" name="proof" accept="image/*" required>
-            </div>
+            <div class="field"><label>Unggah Bukti Pembayaran (JPG/PNG)</label><input type="file" name="proof" accept="image/*" required></div>
             <button type="submit" class="button green" style="width:100%">Ajukan Aktivasi Konsultasi</button>
           </form>
         `}
@@ -789,7 +802,7 @@ function renderChatTab(el) {
         </select>
       </div>
     ` : ''}
-    <div style="background:#f1f5f9;border:1px solid var(--border);border-radius:12px;padding:14px;max-height:360px;overflow-y:auto;margin-bottom:14px;display:flex;flex-direction:column;gap:10px">
+    <div style="background:#f1f5f9;border:1px solid var(--border);border-radius:12px;padding:14px;max-height:350px;overflow-y:auto;margin-bottom:14px;display:flex;flex-direction:column;gap:10px">
       ${state.sbarMessages.length ? state.sbarMessages.map(m => {
         const isMine = m.senderId === state.user.uid;
         return `
@@ -832,7 +845,7 @@ function renderChatTab(el) {
 }
 
 /* ============================================================================
-   ID CARD & PENGATURAN ID CARD
+   ID CARD & PENGATURAN (DIAKSES DARI DROPDOWN POJOK KANAN)
    ============================================================================ */
 function renderIdCardTab(el) {
   const cms = state.settings || {};
@@ -854,7 +867,13 @@ function renderIdCardTab(el) {
   const memberCode = 'HI-' + String(targetUser.id || '000000').slice(0, 8).toUpperCase();
 
   el.innerHTML = `
-    <div class="panel-heading"><h2>ID Card & Pengaturan</h2><span class="pill">${orient === 'horizontal' ? 'Horizontal' : 'Vertikal'}</span></div>
+    <div class="panel-heading">
+      <h2>ID Card & Pengaturan</h2>
+      <div class="row">
+        <span class="pill">${orient === 'horizontal' ? 'Horizontal' : 'Vertikal'}</span>
+        <button type="button" class="button small light" data-action="nav-tab" data-tab="hailink">← Kembali</button>
+      </div>
+    </div>
 
     ${state.isAdmin ? `
       <div class="field">
@@ -936,14 +955,8 @@ function renderIdCardTab(el) {
               <label>Golongan Darah</label>
               <input name="bloodType" value="${esc(targetUser.bloodType || '')}" placeholder="Contoh: O / A / B / AB" maxlength="10">
             </div>
-            <div class="field">
-              <label>Warna Utama</label>
-              <input type="color" name="primaryColor" value="${esc(primary)}">
-            </div>
-            <div class="field">
-              <label>Warna Aksen</label>
-              <input type="color" name="accentColor" value="${esc(accent)}">
-            </div>
+            <div class="field"><label>Warna Utama</label><input type="color" name="primaryColor" value="${esc(primary)}"></div>
+            <div class="field"><label>Warna Aksen</label><input type="color" name="accentColor" value="${esc(accent)}"></div>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;font-size:13px">
             <label><input type="checkbox" name="showStr" ${showStr ? 'checked' : ''}> Tampilkan Nomor STR / NIRA</label>
@@ -988,25 +1001,36 @@ function renderIdCardTab(el) {
 }
 
 /* ============================================================================
-   BIODATA & FOTO PROFIL
+   BIODATA & PAS FOTO 3x4 (POIN 10 & 11: FOTO OTOMATIS MUNCUL DI POJOK KANAN)
    ============================================================================ */
 function renderProfileTab(el) {
   const p = state.profile || {};
   el.innerHTML = `
-    <div class="panel-heading"><h2>Biodata & Pas Foto</h2><span>Profil</span></div>
+    <div class="panel-heading">
+      <h2>Biodata & Pas Foto 3×4</h2>
+      <button type="button" class="button small light" data-action="nav-tab" data-tab="hailink">← Kembali</button>
+    </div>
     <form data-form="update-profile">
-      <div class="row" style="margin-bottom:14px;flex-wrap:wrap">
-        ${avatarHtml(p, 76)}
-        <div>
-          <label class="button small light" style="cursor:pointer;margin:0">
-            📷 Unggah Pas Foto 3×4
-            <input type="file" name="photoFile" accept="image/*" hidden>
-          </label>
-          <div style="font-size:12px;color:var(--muted);margin-top:4px">Foto dikompres otomatis agar ringan dan cepat dimuat.</div>
+      <div class="card" style="background:#f8fafc">
+        <div class="row" style="flex-wrap:wrap">
+          <div style="position:relative">
+            ${p.photoPath
+              ? `<img id="profile-photo-preview" data-img-path="${esc(p.photoPath)}" src="./assets/logo.png" alt="Pas Foto 3x4" style="width:78px;height:104px;object-fit:cover;border-radius:8px;border:2px solid var(--navy);background:#fff">`
+              : `<div id="profile-photo-preview" style="width:78px;height:104px;border-radius:8px;border:2px dashed var(--navy);display:flex;align-items:center;justify-content:center;font-weight:800;color:var(--navy);background:#fff">3×4</div>`}
+          </div>
+          <div style="flex:1;min-width:200px">
+            <strong style="display:block;color:var(--navy);margin-bottom:4px">Pas Foto Formal 3×4 (Profil & Sertifikat)</strong>
+            <label class="button small green" style="cursor:pointer;margin:0">
+              📷 Pilih & Unggah Pas Foto 3×4
+              <input type="file" name="photoFile" id="profile-photo-input" accept="image/*" hidden>
+            </label>
+            <div id="profile-photo-status" style="font-size:12px;color:var(--muted);margin-top:6px">Foto ini otomatis tampil di pojok kanan atas sebagai foto profil dan di tengah tanda tangan sertifikat Anda.</div>
+          </div>
         </div>
       </div>
+
       <div class="grid-2">
-        <div class="field"><label>Nama Lengkap & Gelar</label><input name="fullTitleName" value="${esc(p.fullTitleName || p.name || '')}" required></div>
+        <div class="field"><label>Nama Lengkap & Gelar (Untuk Sertifikat & ID Card)</label><input name="fullTitleName" value="${esc(p.fullTitleName || p.name || '')}" required></div>
         <div class="field"><label>Nama Panggilan / Singkat</label><input name="name" value="${esc(p.name || '')}" required></div>
         <div class="field"><label>NIK</label><input name="nik" value="${esc(p.nik || '')}" maxlength="32"></div>
         <div class="field"><label>Nomor STR / NIRA</label><input name="strNumber" value="${esc(p.strNumber || '')}" maxlength="60"></div>
@@ -1021,11 +1045,28 @@ function renderProfileTab(el) {
       <button type="submit" class="button green">Simpan Biodata</button>
     </form>
   `;
+
+  const photoInput = $('#profile-photo-input', el);
+  if (photoInput) {
+    photoInput.onchange = () => {
+      const f = photoInput.files?.[0];
+      if (!f) return;
+      const st = $('#profile-photo-status', el);
+      if (st) st.innerHTML = `<span style="color:var(--green);font-weight:700">✓ File dipilih: ${esc(f.name)} — Klik "Simpan Biodata" untuk mengunggah.</span>`;
+    };
+  }
 }
 
 /* ============================================================================
-   SERTIFIKAT (ORIENTASI HORIZONTAL & VERTIKAL)
+   SERTIFIKAT 2 LEMBAR (POIN 1 & POIN 4)
    ============================================================================ */
+function getProgramCompetenciesText(programId, cfg = {}) {
+  if (programId && cfg.programCompetencies && typeof cfg.programCompetencies[programId] === 'string' && cfg.programCompetencies[programId].trim()) {
+    return cfg.programCompetencies[programId];
+  }
+  return cfg.backCompetencies || '1. Konsep Dasar & Etik Keperawatan Klinis | 2 JP\n2. Pengkajian & Persiapan Tindakan Sesuai SOP | 4 JP\n3. Praktik & Simulasi Tindakan Terbimbing | 6 JP\n4. Evaluasi Hasil & Dokumentasi Klinis | 2 JP';
+}
+
 function buildCertificatePagesHtml(cert, user, cfg = {}, cms = {}) {
   const orient = cert.orientation || cfg.orientation || 'landscape';
   const isPortrait = orient === 'portrait';
@@ -1034,40 +1075,43 @@ function buildCertificatePagesHtml(cert, user, cfg = {}, cms = {}) {
   const frameClass = cfg.frameImagePath ? 'frame-custom-image' : `frame-${cfg.frameStyle || 'classic-gold'}`;
   const serial = cert.serial || 'HI/CERT/2026/0001';
   const dtStr = fmtDate(cert.issuedAt || cert.createdAt || new Date().toISOString());
-  const competencies = String(cert.competencies || cfg.backCompetencies || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const rawComp = cert.competencies || getProgramCompetenciesText(cert.programId, cfg);
+  const competencies = String(rawComp).split('\n').map(s => s.trim()).filter(Boolean);
+  const photoPath = cert.photoPath || user?.photoPath || '';
 
   return `
     <div class="cert-scroll">
-      <div class="cert-page-badge">Halaman Depan · ${isPortrait ? 'Vertikal (Portrait)' : 'Horizontal (Landscape)'}</div>
+      <div class="cert-page-badge">Lembar 1 (Halaman Depan) · ${isPortrait ? 'Vertikal (Portrait)' : 'Horizontal (Landscape)'}</div>
       <div class="certificate ${isPortrait ? 'orient-portrait' : ''} ${esc(frameClass)}" style="--cert-primary:${esc(primary)};--cert-accent:${esc(accent)}" ${cfg.frameImagePath ? `data-img-path="${esc(cfg.frameImagePath)}"` : ''}>
         <div class="cert-header-logos">
-          <img src="./assets/logo.png" alt="Logo" style="height:64px;object-fit:contain">
-          <div>
-            <div style="font-size:22px;font-weight:800;color:${esc(primary)};letter-spacing:1.2px">${esc(cfg.institutionName || 'HAURA INSTITUTE')}</div>
-            <div style="font-size:12px;color:#475569;letter-spacing:.8px">${esc(cfg.subtitle || 'Center of Medical Excellence')}</div>
+          <img src="./assets/logo.png" alt="Logo Haura" style="height:64px;object-fit:contain">
+          <div style="flex:1">
+            <div style="font-size:21px;font-weight:800;color:${esc(primary)};letter-spacing:1.2px">${esc(cfg.institutionName || 'HAURA INSTITUTE')}</div>
+            <div style="font-size:11.5px;color:#475569;letter-spacing:.7px">${esc(cfg.subtitle || 'Center of Medical Excellence')}</div>
+            ${cfg.partnerName ? `<div style="font-size:11px;font-weight:700;color:#087b4b;margin-top:2px">Bekerja Sama Dengan: ${esc(cfg.partnerName)}</div>` : ''}
           </div>
-          ${cfg.partnerLogoPath ? `<img data-img-path="${esc(cfg.partnerLogoPath)}" src="./assets/logo.png" alt="Mitra" style="height:60px;object-fit:contain">` : ''}
+          ${cfg.partnerLogoPath ? `<img data-img-path="${esc(cfg.partnerLogoPath)}" src="./assets/logo.png" alt="Logo Mitra" style="height:62px;object-fit:contain">` : '<div style="width:62px"></div>'}
         </div>
 
         <div style="margin:6px 0">
-          <div style="font-size:${isPortrait ? '30px' : '32px'};font-weight:800;letter-spacing:3px;color:${esc(primary)}">SERTIFIKAT</div>
-          <div style="font-size:12.5px;font-weight:700;color:#475569;margin-top:2px">Nomor: ${esc(serial)}</div>
+          <div style="font-size:${isPortrait ? '28px' : '31px'};font-weight:800;letter-spacing:3px;color:${esc(primary)}">SERTIFIKAT</div>
+          <div style="font-size:12px;font-weight:700;color:#475569;margin-top:2px">Nomor: ${esc(serial)}</div>
         </div>
 
-        <div style="max-width:90%">
-          <div style="font-size:13.5px;color:#334155">${esc(cfg.intro || 'Diberikan kepada:')}</div>
-          <div style="font-size:${isPortrait ? '24px' : '27px'};font-weight:800;color:${esc(primary)};border-bottom:2px solid ${esc(accent)};padding:4px 18px;margin:6px auto;display:inline-block">
+        <div style="max-width:92%;margin:0 auto">
+          <div style="font-size:13px;color:#334155">${esc(cfg.intro || 'Diberikan kepada:')}</div>
+          <div style="font-size:${isPortrait ? '23px' : '26px'};font-weight:800;color:${esc(primary)};border-bottom:2px solid ${esc(accent)};padding:4px 18px;margin:6px auto;display:inline-block">
             ${esc(cert.recipientName || user?.fullTitleName || user?.name || 'Nama Peserta')}
           </div>
-          <div style="font-size:13.5px;color:#334155;margin-top:6px;line-height:1.5">${esc(cfg.bodyTemplate || 'Telah menyelesaikan pelatihan dan evaluasi kompetensi dengan baik pada program:')}</div>
-          <div style="font-size:18px;font-weight:800;color:#087b4b;margin-top:4px">${esc(cert.programTitle || cert.title || 'Pelatihan Klinis Keperawatan')}</div>
-          ${cert.score !== null && cert.score !== undefined ? `<div style="font-size:13px;font-weight:700;margin-top:4px;color:#1e293b">Nilai: ${esc(cert.score)} (${esc(cert.predicate || '')})</div>` : ''}
+          <div style="font-size:13px;color:#334155;margin-top:6px;line-height:1.5">${esc(cfg.bodyTemplate || 'Telah menyelesaikan pelatihan dan evaluasi kompetensi dengan baik pada program:')}</div>
+          <div style="font-size:17.5px;font-weight:800;color:#087b4b;margin-top:4px">${esc(cert.programTitle || cert.title || 'Pelatihan Klinis Keperawatan')}</div>
+          ${cert.score !== null && cert.score !== undefined && cert.score !== '' ? `<div style="font-size:13px;font-weight:700;margin-top:4px;color:#1e293b">Nilai Evaluasi: ${esc(cert.score)} (${esc(cert.predicate || '')})</div>` : ''}
         </div>
 
         <div class="cert-bottom-grid">
           <div class="cert-sign-col">
             ${cfg.leftSignerName ? `
-              <div style="font-size:11px;color:#475569;margin-bottom:4px">Mengetahui,</div>
+              <div style="font-size:11px;color:#475569;margin-bottom:3px">${esc(cfg.partnerName ? cfg.partnerName : 'Mengetahui,')}</div>
               ${cfg.leftSignaturePath ? `<img class="sign-img" data-img-path="${esc(cfg.leftSignaturePath)}" src="./assets/logo.png" alt="TTD Kiri">` : '<div class="signature-space"></div>'}
               <b>${esc(cfg.leftSignerName)}</b>
               <span>${esc(cfg.leftSignerTitle || '')}</span>
@@ -1076,14 +1120,14 @@ function buildCertificatePagesHtml(cert, user, cfg = {}, cms = {}) {
 
           <div class="cert-center-col">
             <div class="cert-center-media">
-              ${cfg.showParticipantPhoto !== false && user?.photoPath ? `<img class="cert-photo-3x4" data-img-path="${esc(user.photoPath)}" src="./assets/logo.png" alt="Foto 3x4">` : ''}
+              ${cfg.showParticipantPhoto !== false && photoPath ? `<img class="cert-photo-3x4" data-img-path="${esc(photoPath)}" src="./assets/logo.png" alt="Pas Foto 3x4">` : ''}
               <div style="width:74px;height:74px;border:1.5px solid ${esc(primary)};border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:800;color:${esc(primary)};background:#f8fafc">QR VERIFIKASI<br>${esc(serial.slice(-8))}</div>
             </div>
           </div>
 
           <div class="cert-sign-col">
-            <div style="font-size:11px;color:#475569;margin-bottom:4px">${esc(cfg.city || 'Lombok Tengah')}, ${esc(dtStr)}</div>
-            ${cfg.signaturePath ? `<img class="sign-img" data-img-path="${esc(cfg.signaturePath)}" src="./assets/logo.png" alt="TTD">` : '<div class="signature-space"></div>'}
+            <div style="font-size:11px;color:#475569;margin-bottom:3px">${esc(cfg.city || 'Lombok Tengah')}, ${esc(dtStr)}</div>
+            ${cfg.signaturePath ? `<img class="sign-img" data-img-path="${esc(cfg.signaturePath)}" src="./assets/logo.png" alt="TTD Kanan">` : '<div class="signature-space"></div>'}
             <b>${esc(cfg.signerName || 'Ns. Ahmad Fudhali, S.Kep., M.Tr.Kep.')}</b>
             <span>${esc(cfg.signerTitle || 'Direktur Haura Institute')}</span>
           </div>
@@ -1093,12 +1137,12 @@ function buildCertificatePagesHtml(cert, user, cfg = {}, cms = {}) {
 
     ${cfg.backEnabled !== false ? `
       <div class="cert-scroll" style="margin-top:16px">
-        <div class="cert-page-badge back">Lampiran Transkrip · ${isPortrait ? 'Vertikal (Portrait)' : 'Horizontal (Landscape)'}</div>
-        <div class="certificate certificate-back ${isPortrait ? 'orient-portrait' : ''} ${esc(frameClass)}" style="--cert-primary:${esc(primary)};--cert-accent:${esc(accent)}">
+        <div class="cert-page-badge back">Lembar 2 (Halaman Belakang · Transkrip Materi & Kompetensi)</div>
+        <div class="certificate certificate-back ${isPortrait ? 'orient-portrait' : ''} ${esc(frameClass)}" style="--cert-primary:${esc(primary)};--cert-accent:${esc(accent)}" ${cfg.frameImagePath ? `data-img-path="${esc(cfg.frameImagePath)}"` : ''}>
           <div class="cert-back-header">
             <div>
               <strong style="font-size:17px;color:${esc(primary)};display:block">${esc(cfg.backTitle || 'TRANSKRIP MATERI & KOMPETENSI')}</strong>
-              <small style="color:#475569">${esc(cfg.backSubtitle || 'Lampiran Sertifikat Pelatihan')}</small>
+              <small style="color:#475569">${esc(cfg.backSubtitle || 'Lampiran Resmi Sertifikat Pelatihan')}</small>
             </div>
             <div style="text-align:right;font-size:12px">
               <b>No: ${esc(serial)}</b><br>
@@ -1106,14 +1150,14 @@ function buildCertificatePagesHtml(cert, user, cfg = {}, cms = {}) {
             </div>
           </div>
           <div class="cert-back-identity">
-            <div><b>Nama:</b> ${esc(cert.recipientName || user?.fullTitleName || user?.name || '-')}</div>
-            <div><b>Program:</b> ${esc(cert.programTitle || cert.title || '-')}</div>
+            <div><b>Nama Peserta:</b> ${esc(cert.recipientName || user?.fullTitleName || user?.name || '-')}</div>
+            <div><b>Program Pelatihan:</b> ${esc(cert.programTitle || cert.title || '-')}</div>
             <div><b>Instansi:</b> ${esc(user?.institution || '-')}</div>
-            <div><b>Hasil Evaluasi:</b> ${cert.score !== null && cert.score !== undefined ? `${esc(cert.score)} (${esc(cert.predicate || '-')})` : 'Lulus'}</div>
+            <div><b>Hasil Evaluasi:</b> ${cert.score !== null && cert.score !== undefined && cert.score !== '' ? `${esc(cert.score)} (${esc(cert.predicate || '-')})` : 'Kompeten / Lulus'}</div>
           </div>
-          <div class="cert-back-body">
+          <div class="cert-back-body" style="flex:1">
             <table class="cert-comp-table">
-              <thead><tr><th style="width:45px">No</th><th>Materi / Kompetensi</th><th style="width:90px">Beban</th></tr></thead>
+              <thead><tr><th style="width:45px">No</th><th>Materi / Kompetensi Pelatihan</th><th style="width:95px">Beban / JP</th></tr></thead>
               <tbody>
                 ${competencies.map((line, i) => {
                   const parts = line.split('|');
@@ -1121,6 +1165,14 @@ function buildCertificatePagesHtml(cert, user, cfg = {}, cms = {}) {
                 }).join('')}
               </tbody>
             </table>
+          </div>
+          <div style="display:flex;justify-content:flex-end;margin-top:10px">
+            <div class="cert-sign-col" style="min-width:210px">
+              <div style="font-size:11px;color:#475569">${esc(cfg.city || 'Lombok Tengah')}, ${esc(dtStr)}</div>
+              ${cfg.signaturePath ? `<img class="sign-img" data-img-path="${esc(cfg.signaturePath)}" src="./assets/logo.png" alt="TTD">` : '<div class="signature-space"></div>'}
+              <b>${esc(cfg.signerName || 'Ns. Ahmad Fudhali, S.Kep., M.Tr.Kep.')}</b>
+              <span>${esc(cfg.signerTitle || 'Direktur Haura Institute')}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -1134,7 +1186,7 @@ function renderMemberCertificatesTab(el) {
   const myCerts = state.certificates.filter(c => c.userId === state.user.uid);
 
   el.innerHTML = `
-    <div class="panel-heading"><h2>Sertifikat</h2><span>${myCerts.length} Dokumen</span></div>
+    <div class="panel-heading"><h2>Sertifikat Saya (2 Lembar)</h2><span>${myCerts.length} Dokumen</span></div>
     ${myCerts.length ? myCerts.map(c => `
       <div class="card">
         <div class="row spread" style="flex-wrap:wrap">
@@ -1142,7 +1194,7 @@ function renderMemberCertificatesTab(el) {
             <strong>${esc(c.title || c.programTitle)}</strong>
             <div style="font-size:12.5px;color:var(--muted)">Nomor: ${esc(c.serial)} ${c.locked ? '· <span class="status rejected">Terkunci (Menunggu Pelunasan)</span>' : ''}</div>
           </div>
-          ${!c.locked ? `<button type="button" class="button small green" data-action="print-cert-modal" data-id="${esc(c.id)}">Lihat & Cetak</button>` : ''}
+          ${!c.locked ? `<button type="button" class="button small green" data-action="print-cert-modal" data-id="${esc(c.id)}">🖨️ Lihat & Cetak 2 Lembar</button>` : ''}
         </div>
         ${!c.locked ? `<div style="margin-top:12px">${buildCertificatePagesHtml(c, state.profile, cfg, cms)}</div>` : ''}
       </div>
@@ -1155,83 +1207,999 @@ function renderAdminCertsTab(el) {
   const cfg = cms.certConfig || {};
   const orient = cfg.orientation || 'landscape';
   const approvedUsers = state.users.filter(u => u.status === 'approved');
-  const sampleUser = approvedUsers[0] || state.profile || { name: 'Ns. Siti Aminah, S.Kep.', institution: 'RSUD Provinsi NTB' };
+  const activeProgIdForConfig = state.certConfigProgramId || state.programs[0]?.id || '';
+  const activeIssueProgId = state.certSelectedProgramId || state.programs[0]?.id || '';
+
+  const filteredIssueUsers = state.certSelectedBatch
+    ? approvedUsers.filter(u => String(u.batch || '').trim() === state.certSelectedBatch)
+    : approvedUsers;
+  const sampleUser = filteredIssueUsers[0] || approvedUsers[0] || state.profile || { name: 'Ns. Siti Aminah, S.Kep.', institution: 'RSUD Provinsi NTB' };
 
   el.innerHTML = `
-    <div class="panel-heading"><h2>Sertifikat</h2><span>Pengaturan & Terbit</span></div>
+    <div class="panel-heading"><h2>Manajemen Sertifikat 2 Lembar</h2><span>Permanen & Terintegrasi</span></div>
 
-    <form data-form="save-cert-config" class="card">
-      <h3 style="margin:0 0 12px;font-size:16px;color:var(--navy)">Pengaturan Template Sertifikat</h3>
-      <div class="grid-3">
-        <div class="field">
-          <label>Orientasi Sertifikat</label>
-          <select name="orientation" id="cert-orient-select">
-            <option value="landscape" ${orient === 'landscape' ? 'selected' : ''}>Horizontal (Landscape)</option>
-            <option value="portrait" ${orient === 'portrait' ? 'selected' : ''}>Vertikal (Portrait)</option>
-          </select>
+    <!-- PENGATURAN PERMANEN SERTIFIKAT DI ATAS (POIN 1 & POIN 4) -->
+    <details class="card" style="border-color:#bfdbfe;background:#f8fbff" open>
+      <summary style="font-weight:800;font-size:15.5px;color:var(--navy);cursor:pointer">⚙️ Pengaturan Permanen Sertifikat (Penanda Tangan, Logo Mitra, Bingkai & Kompetensi per Pelatihan)</summary>
+      <form data-form="save-cert-config" style="margin-top:14px">
+        <div class="grid-3">
+          <div class="field">
+            <label>Orientasi Sertifikat</label>
+            <select name="orientation" id="cert-orient-select">
+              <option value="landscape" ${orient === 'landscape' ? 'selected' : ''}>Horizontal (Landscape)</option>
+              <option value="portrait" ${orient === 'portrait' ? 'selected' : ''}>Vertikal (Portrait)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Gaya Bingkai / Border</label>
+            <select name="frameStyle">
+              <option value="classic-gold" ${cfg.frameStyle === 'classic-gold' ? 'selected' : ''}>Klasik Emas Ganda</option>
+              <option value="emerald-med" ${cfg.frameStyle === 'emerald-med' ? 'selected' : ''}>Medis Hijau</option>
+              <option value="royal-ornate" ${cfg.frameStyle === 'royal-ornate' ? 'selected' : ''}>Ornamen Royal</option>
+              <option value="modern-clean" ${cfg.frameStyle === 'modern-clean' ? 'selected' : ''}>Modern Minimalis</option>
+              <option value="custom-image" ${cfg.frameStyle === 'custom-image' ? 'selected' : ''}>Gambar Bingkai Kustom</option>
+            </select>
+          </div>
+          <div class="field"><label>Kota Penerbitan</label><input name="city" value="${esc(cfg.city || 'Lombok Tengah')}"></div>
+          <div class="field"><label>Nama Institusi Utama</label><input name="institutionName" value="${esc(cfg.institutionName || 'HAURA INSTITUTE')}"></div>
+          <div class="field"><label>Subjudul Institusi</label><input name="subtitle" value="${esc(cfg.subtitle || 'Center of Medical Excellence')}"></div>
+          <div class="field" style="display:flex;align-items:center;padding-top:22px">
+            <label><input type="checkbox" name="showParticipantPhoto" ${cfg.showParticipantPhoto !== false ? 'checked' : ''}> Tampilkan Pas Foto 3×4 di Tengah TTD</label>
+          </div>
         </div>
-        <div class="field">
-          <label>Gaya Bingkai</label>
-          <select name="frameStyle">
-            <option value="classic-gold" ${cfg.frameStyle === 'classic-gold' ? 'selected' : ''}>Klasik Emas</option>
-            <option value="emerald-med" ${cfg.frameStyle === 'emerald-med' ? 'selected' : ''}>Medis Hijau</option>
-            <option value="royal-ornate" ${cfg.frameStyle === 'royal-ornate' ? 'selected' : ''}>Ornamen Ganda</option>
-            <option value="modern-clean" ${cfg.frameStyle === 'modern-clean' ? 'selected' : ''}>Modern Minimalis</option>
-          </select>
-        </div>
-        <div class="field"><label>Kota Penerbitan</label><input name="city" value="${esc(cfg.city || 'Lombok Tengah')}"></div>
-        <div class="field"><label>Nama Institusi</label><input name="institutionName" value="${esc(cfg.institutionName || 'HAURA INSTITUTE')}"></div>
-        <div class="field"><label>Subjudul</label><input name="subtitle" value="${esc(cfg.subtitle || 'Center of Medical Excellence')}"></div>
-        <div class="field"><label>Penandatangan Utama</label><input name="signerName" value="${esc(cfg.signerName || 'Ns. Ahmad Fudhali, S.Kep., M.Tr.Kep.')}"></div>
-        <div class="field"><label>Jabatan Penandatangan</label><input name="signerTitle" value="${esc(cfg.signerTitle || 'Direktur Haura Institute')}"></div>
-        <div class="field"><label>Penandatangan Kiri (Opsional)</label><input name="leftSignerName" value="${esc(cfg.leftSignerName || '')}"></div>
-        <div class="field"><label>Jabatan Kiri (Opsional)</label><input name="leftSignerTitle" value="${esc(cfg.leftSignerTitle || '')}"></div>
-        <div class="field"><label>Warna Utama</label><input type="color" name="framePrimaryColor" value="${esc(cfg.framePrimaryColor || '#082740')}"></div>
-        <div class="field"><label>Warna Aksen</label><input type="color" name="frameAccentColor" value="${esc(cfg.frameAccentColor || '#c6a44e')}"></div>
-        <div class="field" style="display:flex;align-items:center;padding-top:22px">
-          <label><input type="checkbox" name="showParticipantPhoto" ${cfg.showParticipantPhoto !== false ? 'checked' : ''}> Tampilkan Foto 3×4 Peserta</label>
-        </div>
-      </div>
-      <div class="field"><label>Redaksi Sertifikat</label><textarea name="bodyTemplate" rows="2">${esc(cfg.bodyTemplate || 'Telah menyelesaikan program pelatihan dan evaluasi kompetensi dengan baik:')}</textarea></div>
-      <div class="field"><label>Daftar Materi Transkrip (1 baris per materi, pisahkan JP dengan | )</label><textarea name="backCompetencies" rows="4">${esc(cfg.backCompetencies || '1. Konsep Dasar & Etik Keperawatan Klinis | 2 JP\n2. Pengkajian & Persiapan Tindakan Sesuai SOP | 4 JP\n3. Praktik & Simulasi Tindakan Terbimbing | 6 JP')}</textarea></div>
-      <div class="actions">
-        <button type="submit" class="button green">Simpan Pengaturan Sertifikat</button>
-        <button type="button" class="button outline" onclick="window.print()">🖨️ Cetak Pratinjau</button>
-      </div>
-    </form>
 
-    <div class="card">
-      <h3 style="margin:0 0 10px;font-size:16px;color:var(--navy)">Pratinjau Sertifikat</h3>
-      <div id="admin-cert-live-preview">
-        ${buildCertificatePagesHtml({ serial: 'HI/CERT/2026/0001', title: 'Pelatihan Keperawatan Klinis', score: 92, predicate: 'Sangat Memuaskan', orientation: orient }, sampleUser, cfg, cms)}
-      </div>
+        <div class="grid-2" style="background:#fff;padding:12px;border-radius:10px;border:1px solid var(--border);margin-bottom:12px">
+          <div>
+            <strong style="font-size:13px;color:var(--navy);display:block;margin-bottom:8px">Penanda Tangan Kiri & Lembaga Kerja Sama</strong>
+            <div class="field"><label>Nama Lembaga Kerja Sama / Mitra</label><input name="partnerName" value="${esc(cfg.partnerName || '')}" placeholder="Contoh: PPNI / RSUD Provinsi NTB"></div>
+            <div class="field">
+              <label>Upload Logo Kerja Sama (PNG/JPG)</label>
+              <input type="file" name="partnerLogoFile" accept="image/*">
+              ${cfg.partnerLogoPath ? `<div class="row" style="margin-top:4px"><img data-img-path="${esc(cfg.partnerLogoPath)}" src="./assets/logo.png" style="height:36px"><button type="button" class="text-button" data-action="clear-cert-asset" data-key="partnerLogoPath" style="color:var(--danger)">Hapus Logo</button></div>` : ''}
+            </div>
+            <div class="field"><label>Nama Penanda Tangan Kiri</label><input name="leftSignerName" value="${esc(cfg.leftSignerName || '')}" placeholder="Nama Ketua Mitra / Mengetahui"></div>
+            <div class="field"><label>Jabatan Penanda Tangan Kiri</label><input name="leftSignerTitle" value="${esc(cfg.leftSignerTitle || '')}" placeholder="Contoh: Ketua DPD PPNI"></div>
+            <div class="field">
+              <label>Upload Tanda Tangan Kiri (PNG Transparan)</label>
+              <input type="file" name="leftSignatureFile" accept="image/*">
+              ${cfg.leftSignaturePath ? `<div class="row" style="margin-top:4px"><img data-img-path="${esc(cfg.leftSignaturePath)}" src="./assets/logo.png" style="height:36px"><button type="button" class="text-button" data-action="clear-cert-asset" data-key="leftSignaturePath" style="color:var(--danger)">Hapus TTD Kiri</button></div>` : ''}
+            </div>
+          </div>
+
+          <div>
+            <strong style="font-size:13px;color:var(--navy);display:block;margin-bottom:8px">Penanda Tangan Kanan (Utama) & Bingkai</strong>
+            <div class="field"><label>Nama Penanda Tangan Kanan</label><input name="signerName" value="${esc(cfg.signerName || 'Ns. Ahmad Fudhali, S.Kep., M.Tr.Kep.')}"></div>
+            <div class="field"><label>Jabatan Penanda Tangan Kanan</label><input name="signerTitle" value="${esc(cfg.signerTitle || 'Direktur Haura Institute')}"></div>
+            <div class="field">
+              <label>Upload Tanda Tangan Kanan (PNG Transparan)</label>
+              <input type="file" name="signatureFile" accept="image/*">
+              ${cfg.signaturePath ? `<div class="row" style="margin-top:4px"><img data-img-path="${esc(cfg.signaturePath)}" src="./assets/logo.png" style="height:36px"><button type="button" class="text-button" data-action="clear-cert-asset" data-key="signaturePath" style="color:var(--danger)">Hapus TTD Kanan</button></div>` : ''}
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>Warna Utama Border</label><input type="color" name="framePrimaryColor" value="${esc(cfg.framePrimaryColor || '#082740')}"></div>
+              <div class="field"><label>Warna Aksen Border</label><input type="color" name="frameAccentColor" value="${esc(cfg.frameAccentColor || '#c6a44e')}"></div>
+            </div>
+            <div class="field">
+              <label>Upload Gambar Bingkai / Background Sertifikat (Opsional)</label>
+              <input type="file" name="frameImageFile" accept="image/*">
+              ${cfg.frameImagePath ? `<div class="row" style="margin-top:4px"><small style="color:var(--green)">Gambar bingkai aktif</small><button type="button" class="text-button" data-action="clear-cert-asset" data-key="frameImagePath" style="color:var(--danger)">Hapus Gambar Bingkai</button></div>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div class="field"><label>Redaksi Kalimat Sertifikat (Lembar 1)</label><textarea name="bodyTemplate" rows="2">${esc(cfg.bodyTemplate || 'Telah menyelesaikan program pelatihan dan evaluasi kompetensi dengan baik pada:')}</textarea></div>
+
+        <!-- SIMPAN KOMPETENSI PERMANEN BERDASARKAN PELATIHAN (POIN 1) -->
+        <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:12px;margin-bottom:12px">
+          <strong style="font-size:13.5px;color:var(--navy);display:block;margin-bottom:6px">📋 Pengaturan Kompetensi Lembar ke-2 (Tersimpan Permanen per Pelatihan)</strong>
+          <div class="field">
+            <label>Pilih Pelatihan untuk Mengatur Daftar Kompetensi Lembar ke-2</label>
+            <select name="configProgramId" id="cert-config-program-select">
+              <option value="">-- Kompetensi Default Umum --</option>
+              ${state.programs.map(p => `<option value="${esc(p.id)}" ${p.id === activeProgIdForConfig ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:6px">
+            <label>Daftar Materi & Kompetensi Lembar ke-2 (1 baris per materi, pisahkan JP dengan tanda | )</label>
+            <textarea name="programCompetenciesText" id="cert-config-comp-text" rows="4">${esc(getProgramCompetenciesText(activeProgIdForConfig, cfg))}</textarea>
+          </div>
+          <small class="muted">Saat Anda menerbitkan sertifikat untuk pelatihan ini, isi lembar ke-2 otomatis menyesuaikan dengan daftar di atas.</small>
+        </div>
+
+        <button type="submit" class="button green">💾 Simpan Semua Pengaturan Permanen Sertifikat</button>
+      </form>
+    </details>
+
+    <!-- PENERBITAN SERTIFIKAT PESERTA (PILIH ANGKATAN & PELATIHAN + NILAI OTOMATIS / MANUAL) -->
+    <div class="card" style="border-color:#86efac">
+      <h3 style="margin:0 0 10px;font-size:16px;color:var(--navy)">🎓 Terbitkan Sertifikat Peserta (2 Lembar)</h3>
+      <form data-form="issue-certificate">
+        <div class="grid-3">
+          <div class="field">
+            <label>1. Pilih Angkatan</label>
+            <select name="batch" id="cert-issue-batch">
+              ${renderBatchOptionsHtml(state.certSelectedBatch, '-- Semua Angkatan --')}
+            </select>
+          </div>
+          <div class="field">
+            <label>2. Pilih Pelatihan</label>
+            <select name="programId" id="cert-issue-program" required>
+              <option value="">-- Pilih Pelatihan --</option>
+              ${state.programs.map(p => `<option value="${esc(p.id)}" ${p.id === activeIssueProgId ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>3. Pilih Peserta</label>
+            <select name="userId" id="cert-issue-user" required>
+              <option value="">-- Pilih Peserta --</option>
+              ${filteredIssueUsers.map(u => `<option value="${esc(u.id)}">${esc(u.fullTitleName || u.name)} ${u.batch ? `(${esc(u.batch)})` : ''}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div id="cert-issue-meta-box" style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px">
+          Pilih peserta dan pelatihan untuk memuat nilai evaluasi otomatis & pas foto 3×4 biodata.
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label>Sumber Nilai</label>
+            <select name="scoreMode" id="cert-score-mode">
+              <option value="auto">Otomatis dari Hasil Evaluasi Aplikasi</option>
+              <option value="manual">Input Nilai Manual (Evaluasi Luar Aplikasi)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Nilai Angka (0–100)</label>
+            <input type="number" step="0.01" min="0" max="100" name="score" id="cert-issue-score" placeholder="Contoh: 90">
+          </div>
+          <div class="field">
+            <label>Predikat (Otomatis / Bisa Diedit)</label>
+            <input name="predicate" id="cert-issue-predicate" placeholder="Sangat Memuaskan">
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Nomor Seri Sertifikat</label>
+          <input name="serial" value="HI/CERT/${new Date().getFullYear()}/${String(state.certificates.length + 1).padStart(4, '0')}" required>
+        </div>
+
+        <details style="margin-bottom:12px">
+          <summary style="font-size:13px;font-weight:700;color:var(--navy);cursor:pointer">📋 Sesuaikan Isi Transkrip Kompetensi Lembar ke-2 (Otomatis Terisi Sesuai Pelatihan)</summary>
+          <div class="field" style="margin-top:8px">
+            <textarea name="competencies" id="cert-issue-competencies" rows="4">${esc(getProgramCompetenciesText(activeIssueProgId, cfg))}</textarea>
+          </div>
+        </details>
+
+        <button type="submit" class="button green">🎓 Terbitkan Sertifikat 2 Lembar</button>
+      </form>
     </div>
 
-    ${state.certificates.length ? `
-      <div class="card">
-        <h3 style="margin:0 0 10px;font-size:16px;color:var(--navy)">Sertifikat Terbit (${state.certificates.length})</h3>
-        ${state.certificates.map(c => `
-          <div class="row spread" style="padding:8px 0;border-bottom:1px solid #f1f5f9">
-            <div><b>${esc(c.recipientName || c.userId)}</b> · ${esc(c.serial)}</div>
-            <button type="button" class="button small danger" data-action="recall-cert" data-id="${esc(c.id)}">Tarik Sertifikat</button>
-          </div>
-        `).join('')}
+    <!-- DAFTAR SERTIFIKAT TERBIT (EDIT NILAI / LIHAT / TARIK ULANG) -->
+    <div class="card">
+      <div class="row spread" style="margin-bottom:10px;flex-wrap:wrap">
+        <h3 style="margin:0;font-size:16px;color:var(--navy)">Daftar Sertifikat Terbit (${state.certificates.length})</h3>
+        <small class="muted">Gunakan "Edit Nilai" untuk ubah nilai langsung, atau "Tarik Ulang" untuk membatalkan & memperbaiki.</small>
       </div>
-    ` : ''}
+      ${state.certificates.length ? state.certificates.map(c => {
+        const usr = state.users.find(u => u.id === c.userId) || {};
+        return `
+          <div class="row spread" style="padding:10px 0;border-bottom:1px solid #f1f5f9;flex-wrap:wrap;gap:8px">
+            <div>
+              <strong>${esc(c.recipientName || usr.fullTitleName || usr.name || c.userId)}</strong>
+              <div style="font-size:12px;color:var(--muted)">
+                ${esc(c.programTitle || c.title)} · No: <b>${esc(c.serial)}</b>
+                ${c.score !== null && c.score !== undefined && c.score !== '' ? ` · Nilai: <b>${esc(c.score)}</b> (${esc(c.predicate || '-')})` : ''}
+              </div>
+            </div>
+            <div class="row" style="flex-wrap:wrap">
+              <button type="button" class="button small light" data-action="admin-preview-cert" data-id="${esc(c.id)}">👁️ Lihat 2 Lembar</button>
+              <button type="button" class="button small navy" data-action="edit-cert-modal" data-id="${esc(c.id)}">✏️ Edit Nilai & Data</button>
+              <button type="button" class="button small danger" data-action="recall-cert" data-id="${esc(c.id)}">↩️ Tarik Ulang</button>
+            </div>
+          </div>
+        `;
+      }).join('') : '<p class="empty">Belum ada sertifikat yang diterbitkan.</p>'}
+    </div>
+
+    <details class="card">
+      <summary style="font-weight:700;cursor:pointer;color:var(--navy)">👁️ Pratinjau Template Sertifikat 2 Lembar</summary>
+      <div id="admin-cert-live-preview" style="margin-top:12px">
+        ${buildCertificatePagesHtml({ serial: 'HI/CERT/2026/0001', programId: activeIssueProgId, title: state.programs.find(p => p.id === activeIssueProgId)?.title || 'Pelatihan Keperawatan Klinis', score: 92, predicate: 'Sangat Memuaskan', orientation: orient }, sampleUser, cfg, cms)}
+      </div>
+    </details>
   `;
 
-  const orientSel = $('#cert-orient-select');
-  if (orientSel) {
-    orientSel.onchange = () => {
-      const nextCfg = Object.assign({}, cfg, { orientation: orientSel.value });
-      $('#admin-cert-live-preview').innerHTML = buildCertificatePagesHtml({ serial: 'HI/CERT/2026/0001', title: 'Pelatihan Keperawatan Klinis', score: 92, predicate: 'Sangat Memuaskan', orientation: orientSel.value }, sampleUser, nextCfg, cms);
-      hydrateImages($('#admin-cert-live-preview'));
+  // Event listeners khusus tab Sertifikat
+  const cfgProgSel = $('#cert-config-program-select', el);
+  if (cfgProgSel) {
+    cfgProgSel.onchange = () => {
+      state.certConfigProgramId = cfgProgSel.value;
+      const ta = $('#cert-config-comp-text', el);
+      if (ta) ta.value = getProgramCompetenciesText(cfgProgSel.value, cfg);
+    };
+  }
+
+  const issueBatchSel = $('#cert-issue-batch', el);
+  const issueProgSel = $('#cert-issue-program', el);
+  const issueUserSel = $('#cert-issue-user', el);
+  const scoreModeSel = $('#cert-score-mode', el);
+  const scoreInp = $('#cert-issue-score', el);
+  const predInp = $('#cert-issue-predicate', el);
+  const compTa = $('#cert-issue-competencies', el);
+  const metaBox = $('#cert-issue-meta-box', el);
+
+  const calcPred = (val) => {
+    if (val === '' || val === null || val === undefined) return '';
+    const n = Number(val);
+    if (n >= 85) return 'Sangat Memuaskan';
+    if (n >= 75) return 'Memuaskan';
+    if (n >= 60) return 'Cukup';
+    return 'Kurang';
+  };
+
+  if (scoreInp && predInp) {
+    scoreInp.oninput = () => {
+      predInp.value = calcPred(scoreInp.value);
+    };
+  }
+
+  const syncIssueSelection = () => {
+    const uid = issueUserSel?.value || '';
+    const pid = issueProgSel?.value || '';
+    state.certSelectedProgramId = pid;
+    if (compTa) compTa.value = getProgramCompetenciesText(pid, cfg);
+
+    const usr = state.users.find(u => u.id === uid);
+    const enr = state.enrollments.find(e => e.userId === uid && e.programId === pid);
+    const evalsForProg = state.evaluations.filter(ev => ev.programId === pid).map(ev => ev.id);
+    const sub = state.evaluationSubmissions.find(s => s.userId === uid && evalsForProg.includes(s.evaluationId) && s.status === 'submitted');
+
+    let autoScore = null;
+    if (sub && sub.score !== undefined && sub.score !== null) autoScore = sub.score;
+    else if (enr && enr.score !== undefined && enr.score !== null) autoScore = enr.score;
+
+    if (scoreModeSel?.value === 'auto' && scoreInp && predInp) {
+      if (autoScore !== null) {
+        scoreInp.value = autoScore;
+        predInp.value = calcPred(autoScore);
+      } else {
+        scoreInp.value = '';
+        predInp.value = '';
+      }
+    }
+
+    if (metaBox) {
+      if (!usr) {
+        metaBox.innerHTML = 'Pilih peserta untuk memeriksa status pelunasan, nilai evaluasi, dan foto 3×4.';
+      } else {
+        const lunas = enr ? HauraFinance.isPaidFull(enr) : false;
+        metaBox.innerHTML = `
+          <div class="row spread" style="flex-wrap:wrap">
+            <div>
+              <b>${esc(usr.fullTitleName || usr.name)}</b> · Angkatan: <b>${esc(usr.batch || '-')}</b><br>
+              Status Biaya: ${enr ? (lunas ? '<span class="status approved">Lunas</span>' : '<span class="status rejected">Belum Lunas (Harap lunasi di Keuangan dulu)</span>') : '<span class="status pending">Belum terdaftar di pelatihan ini</span>'}
+              · Nilai Evaluasi: <b>${autoScore !== null ? `${autoScore} (${calcPred(autoScore)})` : 'Belum ada (Gunakan Input Manual jika evaluasi di luar aplikasi)'}</b>
+            </div>
+            <div>${usr.photoPath ? '<span class="status approved">✓ Pas Foto 3×4 Tersedia</span>' : '<span class="status pending">⚠️ Belum Upload Foto 3×4</span>'}</div>
+          </div>
+        `;
+      }
+    }
+  };
+
+  if (issueBatchSel) {
+    issueBatchSel.onchange = () => {
+      state.certSelectedBatch = issueBatchSel.value;
+      renderAdminCertsTab(el);
+      hydrateImages(el);
+    };
+  }
+  if (issueProgSel) issueProgSel.onchange = syncIssueSelection;
+  if (issueUserSel) issueUserSel.onchange = syncIssueSelection;
+  if (scoreModeSel) scoreModeSel.onchange = syncIssueSelection;
+  syncIssueSelection();
+}
+
+/* ============================================================================
+   KEUANGAN ADMIN (POIN 2: INPUT LANGSUNG LUNAS DIBAWAH TARIF + KOLEKTIF ANGKATAN)
+   ============================================================================ */
+function renderAdminFinanceTab(el) {
+  const recap = HauraFinance.calculateRecap(state.enrollments, state.chatPayments, state.alkesOrders, state.expenses, 'ALL', state.accessPayments);
+  const pendingChat = state.chatPayments.filter(c => c.status === 'pending');
+  const pendingAlkes = state.alkesOrders.filter(o => o.status === 'pending');
+
+  const selectedBatch = state.finSelectedBatch || getAllBatches()[0] || '';
+  const batchMembers = selectedBatch
+    ? state.users.filter(u => u.status === 'approved' && String(u.batch || '').trim() === selectedBatch)
+    : [];
+
+  el.innerHTML = `
+    <div class="panel-heading"><h2>Manajemen Keuangan & Kuitansi</h2><span>Kas Bersih: ${money(recap.netCash)}</span></div>
+    <div class="grid-3" style="margin-bottom:14px">
+      <div class="card"><b>Total Pemasukan</b><div style="font-size:20px;font-weight:800;color:var(--green)">${money(recap.confirmedCashIn)}</div></div>
+      <div class="card"><b>Total Pengeluaran</b><div style="font-size:20px;font-weight:800;color:var(--danger)">${money(recap.totalExpense)}</div></div>
+      <div class="card"><b>Sisa Piutang</b><div style="font-size:20px;font-weight:800;color:var(--navy)">${money(recap.remainingReceivables)}</div></div>
+    </div>
+
+    <!-- 1. INPUT / PENDAFTARAN KOLEKTIF BERDASARKAN ANGKATAN (POIN 2) -->
+    <div class="card" style="border-color:#86efac;background:#f0fdf4">
+      <h3 style="margin:0 0 8px;font-size:15.5px;color:var(--navy)">👥 Pendaftaran & Pembayaran Kolektif Berdasarkan Angkatan</h3>
+      <p class="muted" style="font-size:12.5px;margin:0 0 10px">Pilih Angkatan dan Pelatihan yang diikuti. Bisa diisi nominal khusus di bawah tarif dan langsung ditandai <b>LUNAS</b>.</p>
+      <form data-form="admin-bulk-batch">
+        <div class="grid-3">
+          <div class="field">
+            <label>Pilih Angkatan</label>
+            <select name="batch" id="fin-bulk-batch-select" required>
+              ${renderBatchOptionsHtml(selectedBatch, '-- Pilih Angkatan --')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Pelatihan yang Diikuti</label>
+            <select name="programId" required>
+              ${state.programs.map(p => `<option value="${esc(p.id)}">${esc(p.title)} (${money(HauraFinance.programFee(p))})</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Nominal Dibayar per Peserta (Rp)</label>
+            <input type="number" name="amount" value="0" min="0" required>
+          </div>
+        </div>
+
+        ${selectedBatch ? `
+          <div style="background:#fff;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px;max-height:180px;overflow-y:auto">
+            <div style="font-size:12px;font-weight:700;color:var(--navy);margin-bottom:6px">Peserta pada ${esc(selectedBatch)} (${batchMembers.length} orang):</div>
+            ${batchMembers.length ? batchMembers.map(u => `
+              <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;padding:4px 0">
+                <input type="checkbox" name="selectedUids" value="${esc(u.id)}" checked>
+                <span>${esc(u.fullTitleName || u.name)} (${esc(u.institution || '-')})</span>
+              </label>
+            `).join('') : '<small class="muted">Belum ada peserta aktif di angkatan ini.</small>'}
+          </div>
+        ` : ''}
+
+        <div class="row spread" style="flex-wrap:wrap">
+          <label style="font-size:13px;font-weight:700;color:#166534;display:flex;align-items:center;gap:6px">
+            <input type="checkbox" name="markAsPaidFull" checked>
+            Tandai LUNAS (Meski pembayaran di bawah ketentuan biaya pelatihan)
+          </label>
+          <button type="submit" class="button green small">Proses Kolektif Angkatan</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- 2. INPUT PEMBAYARAN LANGSUNG PER PESERTA (POIN 2) -->
+    <div class="card">
+      <h3 style="margin:0 0 8px;font-size:15.5px;color:var(--navy)">💵 Input Pembayaran Langsung Per Peserta</h3>
+      <form data-form="admin-cash-payment">
+        <div class="grid-3">
+          <div class="field">
+            <label>Peserta</label>
+            <select name="userId" required>
+              ${state.users.map(u => `<option value="${esc(u.id)}">${esc(u.fullTitleName || u.name)} ${u.batch ? `(${esc(u.batch)})` : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Program Pelatihan</label>
+            <select name="programId" required>
+              ${state.programs.map(p => `<option value="${esc(p.id)}">${esc(p.title)} (${money(HauraFinance.programFee(p))})</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Nominal Diterima (Rp)</label><input type="number" name="amount" min="0" required></div>
+        </div>
+        <div class="row spread" style="flex-wrap:wrap">
+          <label style="font-size:13px;font-weight:700;color:var(--navy);display:flex;align-items:center;gap:6px">
+            <input type="checkbox" name="markAsPaidFull">
+            Tandai LUNAS (Meski bayar di bawah tarif pelatihan)
+          </label>
+          <button type="submit" class="button green small">Simpan & Terbitkan Kuitansi</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- VERIFIKASI PEMBAYARAN MASUK (TRANSFER / SBAR / PO ALKES) -->
+    ${(pendingChat.length || pendingAlkes.length) ? `
+      <div class="card" style="border-color:#fde68a;background:#fffbeb">
+        <h3 style="margin:0 0 10px;font-size:15px;color:#92400e">⏳ Konfirmasi Pembayaran Masuk</h3>
+        ${pendingChat.map(cp => {
+          const usr = state.users.find(u => u.id === cp.userId) || {};
+          return `
+            <div class="row spread" style="padding:8px 0;border-bottom:1px solid #fef3c7;flex-wrap:wrap">
+              <div><b>Konsultasi SBAR:</b> ${esc(usr.fullTitleName || usr.name || cp.userId)} · ${money(cp.amount)}</div>
+              <div class="row">
+                ${cp.proofPath ? `<button type="button" class="button small light" data-action="view-proof" data-path="${esc(cp.proofPath)}">Bukti</button>` : ''}
+                <button type="button" class="button small green" data-action="review-chat-pay" data-id="${esc(cp.id)}" data-decision="confirmed">Setujui</button>
+                <button type="button" class="button small danger" data-action="review-chat-pay" data-id="${esc(cp.id)}" data-decision="rejected">Tolak</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+        ${pendingAlkes.map(ord => {
+          const usr = state.users.find(u => u.id === ord.userId) || {};
+          return `
+            <div class="row spread" style="padding:8px 0;border-bottom:1px solid #fef3c7;flex-wrap:wrap">
+              <div><b>PO Alkes:</b> ${esc(usr.fullTitleName || usr.name || ord.userId)} · ${money(ord.totalAmount)}</div>
+              <div class="row">
+                ${ord.proofPath ? `<button type="button" class="button small light" data-action="view-proof" data-path="${esc(ord.proofPath)}">Bukti</button>` : ''}
+                <button type="button" class="button small green" data-action="review-alkes-order" data-id="${esc(ord.id)}" data-decision="confirmed">Konfirmasi PO</button>
+                <button type="button" class="button small danger" data-action="review-alkes-order" data-id="${esc(ord.id)}" data-decision="rejected">Tolak</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    ` : ''}
+
+    <!-- DAFTAR TAGIHAN & STATUS PELUNASAN PESERTA -->
+    <div class="card">
+      <h3 style="margin:0 0 10px;font-size:15px;color:var(--navy)">Rekap Pembayaran Pelatihan Peserta (${state.enrollments.length})</h3>
+      ${state.enrollments.slice(0, 40).map(e => {
+        const usr = state.users.find(u => u.id === e.userId) || {};
+        const st = HauraFinance.statusLabel(e);
+        const sisa = HauraFinance.remainingBalance(e);
+        const lastConfirmed = [...(e.payments || [])].reverse().find(p => p.status === 'confirmed' && p.receiptNumber);
+        return `
+          <div class="row spread" style="padding:8px 0;border-bottom:1px solid #f1f5f9;flex-wrap:wrap">
+            <div>
+              <strong>${esc(usr.fullTitleName || usr.name || e.userId)}</strong> · ${esc(e.programTitle)}
+              <div style="font-size:12px;color:var(--muted)">Bayar: ${money(e.paidAmount)} / Tarif: ${money(e.billedTotal)} · Sisa: ${money(sisa)}</div>
+            </div>
+            <div class="row">
+              <span class="status ${st.code}">${esc(st.text)}</span>
+              ${lastConfirmed ? `<button type="button" class="button small light" data-action="open-receipt" data-enr-id="${esc(e.id)}" data-pay-id="${esc(lastConfirmed.id)}">🖨️ Kuitansi</button>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('') || '<p class="empty">Belum ada data pembayaran pelatihan.</p>'}
+    </div>
+  `;
+
+  const bulkBatchSel = $('#fin-bulk-batch-select', el);
+  if (bulkBatchSel) {
+    bulkBatchSel.onchange = () => {
+      state.finSelectedBatch = bulkBatchSel.value;
+      renderAdminFinanceTab(el);
     };
   }
 }
 
 /* ============================================================================
-   ADMIN PENGATURAN, VIDEO BERANDA & BACKUP / RESTORE DATA
+   MODUL & E-BOOK + TEXT-TO-VOICE (POIN 3 & POIN 8)
+   ============================================================================ */
+function wrapTextAsDigitalBookHtml(title, rawText) {
+  const paragraphs = String(rawText || '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean);
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title>
+<style>
+  body{font-family:Georgia,'Times New Roman',serif;max-width:740px;margin:0 auto;padding:28px 20px 64px;line-height:1.85;font-size:18px;color:#1e293b;background:#fffdf9}
+  h1{font-family:Arial,sans-serif;color:#082740;border-bottom:3px solid #c6a44e;padding-bottom:10px;font-size:24px;line-height:1.3}
+  p{margin:0 0 16px;text-align:justify;padding:4px 8px;border-radius:8px;transition:background .2s}
+  p.tts-active{background:#fef3c7;outline:2px solid #f59e0b}
+</style></head><body>
+<h1>${esc(title)}</h1>
+${paragraphs.map((p, idx) => `<p data-para="${idx}">${esc(p)}</p>`).join('')}
+</body></html>`;
+}
+
+function renderAdminEbooksTab(el) {
+  // Kelompokkan modul berdasarkan judul + path/url agar tampilan distribusi rapi & tidak panjang ke bawah (Poin 3)
+  const groupsMap = new Map();
+  state.ebooks.forEach(b => {
+    const key = `${b.title}__${b.htmlPath || b.url || ''}`;
+    if (!groupsMap.has(key)) {
+      groupsMap.set(key, {
+        key,
+        title: b.title,
+        description: b.description || '',
+        kind: b.kind || 'link',
+        htmlPath: b.htmlPath || '',
+        url: b.url || '',
+        entries: []
+      });
+    }
+    groupsMap.get(key).entries.push(b);
+  });
+  const groups = [...groupsMap.values()];
+
+  el.innerHTML = `
+    <div class="panel-heading"><h2>Modul, Buku Teks & Distribusi</h2><span>${groups.length} Judul Modul</span></div>
+
+    <div class="grid-2" style="align-items:start">
+      <!-- FORM INPUT BUKU BARU (TEKS LANGSUNG UNTUK TTS / HTML / LINK) -->
+      <form data-form="create-ebook" class="card">
+        <h3 style="margin:0 0 10px;font-size:15.5px;color:var(--navy)">📖 Input Modul / Buku Digital</h3>
+        <div class="field"><label>Judul Modul / Buku</label><input name="title" required placeholder="Contoh: Modul Perawatan Luka Modern"></div>
+        <div class="field"><label>Ringkasan Singkat</label><input name="description" placeholder="Deskripsi materi atau tujuan pembelajaran"></div>
+        <div class="field">
+          <label>Metode Input Materi</label>
+          <select name="inputMode" id="ebook-input-mode">
+            <option value="text">Tulis / Tempel Teks Buku (Otomatis Mendukung Baca Suara TTS)</option>
+            <option value="html">Unggah File HTML (.html)</option>
+            <option value="link">Tautan Eksternal (HTTPS / Google Drive)</option>
+          </select>
+        </div>
+        <div id="ebook-mode-text" class="field">
+          <label>Isi Teks Buku (Akan dibacakan oleh fitur Text-to-Voice)</label>
+          <textarea name="bookText" rows="6" placeholder="Tempel atau ketik isi bab/materi buku di sini…"></textarea>
+        </div>
+        <div id="ebook-mode-html" class="field" hidden>
+          <label>Pilih File HTML</label>
+          <input type="file" name="htmlFile" accept=".html,text/html">
+        </div>
+        <div id="ebook-mode-link" class="field" hidden>
+          <label>URL Tautan Modul (HTTPS)</label>
+          <input name="url" placeholder="https://...">
+        </div>
+        <div class="field">
+          <label>Target Akses Awal</label>
+          <select name="initialTarget" id="ebook-init-target">
+            <option value="all">Semua Peserta Aktif</option>
+            <option value="batch">Berdasarkan Angkatan</option>
+          </select>
+        </div>
+        <div id="ebook-init-batch-wrap" class="field" hidden>
+          <label>Pilih Angkatan</label>
+          <select name="batch">
+            ${renderBatchOptionsHtml('', '-- Pilih Angkatan --')}
+          </select>
+        </div>
+        <button type="submit" class="button green">Simpan & Publikasikan Modul</button>
+      </form>
+
+      <!-- FORM DISTRIBUSI KE ANGKATAN / PELATIHAN / PESERTA -->
+      <form data-form="distribute-ebook-group" class="card" style="background:#f8fbff;border-color:#bfdbfe">
+        <h3 style="margin:0 0 10px;font-size:15.5px;color:var(--navy)">🎯 Bagikan Akses Buku ke Peserta</h3>
+        <div class="field">
+          <label>Pilih Judul Modul</label>
+          <select name="groupKey" required>
+            ${groups.map(g => `<option value="${esc(g.key)}">${esc(g.title)}</option>`).join('') || '<option value="">Belum ada modul</option>'}
+          </select>
+        </div>
+        <div class="field">
+          <label>Target Penerima</label>
+          <select name="targetType" id="dist-target-type">
+            <option value="batch">Berdasarkan Angkatan (Dropdown)</option>
+            <option value="program">Berdasarkan Peserta Pelatihan</option>
+            <option value="all">Semua Peserta Aktif</option>
+          </select>
+        </div>
+        <div id="dist-batch-box" class="field">
+          <label>Pilih Angkatan</label>
+          <select name="batch">
+            ${renderBatchOptionsHtml('', '-- Pilih Angkatan --')}
+          </select>
+        </div>
+        <div id="dist-program-box" class="field" hidden>
+          <label>Pilih Program Pelatihan</label>
+          <select name="programId">
+            ${state.programs.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}
+          </select>
+        </div>
+        <button type="submit" class="button navy">Berikan Akses Modul</button>
+      </form>
+    </div>
+
+    <!-- DAFTAR DISTRIBUSI BUKU TERKELOMPOK (PROFESSIONAL DROPDOWN / ACCORDION - POIN 3) -->
+    <h3 style="font-size:15.5px;color:var(--navy);margin:14px 0 8px">📚 Daftar Distribusi Modul (Klik Judul untuk Lihat Penerima)</h3>
+    ${groups.length ? groups.map(g => {
+      const hasAll = g.entries.some(e => e.userId === 'all');
+      const userEntries = g.entries.filter(e => e.userId !== 'all');
+      return `
+        <details class="ebook-group">
+          <summary>
+            <div class="row" style="min-width:0;flex:1">
+              <span>📘</span>
+              <div style="min-width:0">
+                <div style="color:var(--navy);font-size:14.5px">${esc(g.title)}</div>
+                <small class="muted" style="font-weight:400">${esc(g.description || (g.kind === 'html' ? 'Buku Digital (Mendukung Baca Suara)' : 'Tautan Modul'))}</small>
+              </div>
+            </div>
+            <div class="row">
+              <span class="pill">${hasAll ? '🌐 Semua Peserta' : `👥 ${userEntries.length} Peserta`}</span>
+              <span style="font-size:12px;color:var(--muted)">▾ Rincian</span>
+            </div>
+          </summary>
+
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid #f1f5f9">
+            <div class="row spread" style="margin-bottom:8px;flex-wrap:wrap">
+              <small class="muted">Kelola penerima akses modul ini:</small>
+              <button type="button" class="button small danger" data-action="delete-ebook-group" data-key="${esc(g.key)}">🗑️ Hapus Seluruh Modul Ini</button>
+            </div>
+            ${hasAll ? `
+              <div class="ebook-recipient-chip" style="background:#f0fdf4;border-color:#86efac">
+                <span><b>🌐 Semua Peserta Aktif</b> memiliki akses penuh.</span>
+                <button type="button" class="text-button" style="color:var(--danger)" data-action="delete-doc" data-col="ebooks" data-id="${esc(g.entries.find(e => e.userId === 'all').id)}">Cabut</button>
+              </div>
+            ` : ''}
+            ${userEntries.length ? `
+              <div class="ebook-recipient-grid">
+                ${userEntries.map(entry => {
+                  const usr = state.users.find(u => u.id === entry.userId) || {};
+                  return `
+                    <div class="ebook-recipient-chip">
+                      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                        <b>${esc(usr.fullTitleName || usr.name || entry.userId)}</b>
+                        ${usr.batch ? `<small class="muted">(${esc(usr.batch)})</small>` : ''}
+                      </span>
+                      <button type="button" class="text-button" style="color:var(--danger);flex-shrink:0" data-action="delete-doc" data-col="ebooks" data-id="${esc(entry.id)}">Cabut</button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : (!hasAll ? '<small class="muted">Belum ada peserta yang diberi akses.</small>' : '')}
+          </div>
+        </details>
+      `;
+    }).join('') : '<p class="empty">Belum ada modul yang dibuat.</p>'}
+  `;
+
+  const modeSel = $('#ebook-input-mode', el);
+  if (modeSel) {
+    modeSel.onchange = () => {
+      $('#ebook-mode-text', el).hidden = modeSel.value !== 'text';
+      $('#ebook-mode-html', el).hidden = modeSel.value !== 'html';
+      $('#ebook-mode-link', el).hidden = modeSel.value !== 'link';
+    };
+  }
+  const initTarget = $('#ebook-init-target', el);
+  if (initTarget) {
+    initTarget.onchange = () => {
+      $('#ebook-init-batch-wrap', el).hidden = initTarget.value !== 'batch';
+    };
+  }
+  const distType = $('#dist-target-type', el);
+  if (distType) {
+    distType.onchange = () => {
+      $('#dist-batch-box', el).hidden = distType.value !== 'batch';
+      $('#dist-program-box', el).hidden = distType.value !== 'program';
+    };
+  }
+}
+
+function renderMemberEbooksTab(el) {
+  // Deduplikasi judul untuk peserta agar tidak tampil ganda
+  const seen = new Set();
+  const uniqueBooks = state.ebooks.filter(b => {
+    const k = `${b.title}__${b.htmlPath || b.url || ''}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+
+  el.innerHTML = `
+    <div class="panel-heading"><h2>Modul & Buku Digital (Baca Suara)</h2><span>${uniqueBooks.length} Modul</span></div>
+    ${uniqueBooks.map(b => `
+      <div class="card">
+        <div class="row spread" style="flex-wrap:wrap">
+          <div>
+            <strong>📘 ${esc(b.title)}</strong>
+            <div style="font-size:12.5px;color:var(--muted)">${esc(b.description || 'Modul Pembelajaran Haura Institute · Mendukung Fitur Baca Suara')}</div>
+          </div>
+          <button type="button" class="button small green" data-action="open-ebook" data-id="${esc(b.id)}">📖 Baca & Dengarkan</button>
+        </div>
+      </div>
+    `).join('') || '<p class="empty">Belum ada modul tersedia untuk akun Anda.</p>'}
+  `;
+}
+
+/* ============================================================================
+   TEXT-TO-VOICE / TEXT-TO-SPEECH BOOK READER ENGINE (POIN 8)
+   ============================================================================ */
+const ttsState = {
+  active: false,
+  paused: false,
+  chunks: [],
+  elements: [],
+  idx: 0
+};
+
+function populateTtsVoices() {
+  const sel = $('#tts-voice');
+  if (!sel || !('speechSynthesis' in window)) return;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return;
+
+  const idVoices = voices.filter(v => /id[-_]ID|indones/i.test(v.lang + ' ' + v.name));
+  const otherVoices = voices.filter(v => !/id[-_]ID|indones/i.test(v.lang + ' ' + v.name)).slice(0, 12);
+  const currentVal = sel.value;
+
+  sel.innerHTML = `
+    <option value="">Suara Indonesia Terbaik (${navigator.onLine ? 'Online Neural' : 'Lokal'})</option>
+    ${idVoices.map(v => `<option value="${esc(v.name)}">🇮🇩 ${esc(v.name)}</option>`).join('')}
+    ${otherVoices.map(v => `<option value="${esc(v.name)}">${esc(v.name)} (${esc(v.lang)})</option>`).join('')}
+  `;
+  if (currentVal) sel.value = currentVal;
+}
+
+if ('speechSynthesis' in window) {
+  populateTtsVoices();
+  window.speechSynthesis.onvoiceschanged = populateTtsVoices;
+}
+
+function stopTts() {
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  ttsState.elements.forEach(el => el?.classList?.remove('tts-active'));
+  ttsState.active = false;
+  ttsState.paused = false;
+  ttsState.chunks = [];
+  ttsState.elements = [];
+  ttsState.idx = 0;
+  const playBtn = $('#tts-play-btn');
+  const pauseBtn = $('#tts-pause-btn');
+  const stopBtn = $('#tts-stop-btn');
+  const bar = $('#tts-status-bar');
+  if (playBtn) playBtn.textContent = '🔊 Baca Suara';
+  if (pauseBtn) { pauseBtn.hidden = true; pauseBtn.textContent = '⏸ Jeda'; }
+  if (stopBtn) stopBtn.hidden = true;
+  if (bar) bar.style.display = 'none';
+}
+
+function speakNextChunk() {
+  if (!ttsState.active || ttsState.idx >= ttsState.chunks.length) {
+    stopTts();
+    toast('Pembacaan buku selesai.');
+    return;
+  }
+  const text = ttsState.chunks[ttsState.idx];
+  ttsState.elements.forEach(el => el?.classList?.remove('tts-active'));
+  const activeEl = ttsState.elements[ttsState.idx];
+  if (activeEl) {
+    activeEl.classList.add('tts-active');
+    activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  const bar = $('#tts-status-bar');
+  if (bar) {
+    bar.style.display = 'block';
+    bar.textContent = `🔊 Membacakan bagian ${ttsState.idx + 1} dari ${ttsState.chunks.length}: "${text.slice(0, 95)}${text.length > 95 ? '…' : ''}"`;
+  }
+
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = 'id-ID';
+  utter.rate = Number($('#tts-rate')?.value || 1);
+
+  const voices = window.speechSynthesis.getVoices() || [];
+  const chosenName = $('#tts-voice')?.value || '';
+  let voice = voices.find(v => v.name === chosenName);
+  if (!voice) {
+    // Prioritaskan suara Google/Microsoft Natural Bahasa Indonesia saat online
+    voice = voices.find(v => /id[-_]ID|indones/i.test(v.lang + ' ' + v.name) && /google|natural|online|gadis|ardi/i.test(v.name))
+         || voices.find(v => /id[-_]ID|indones/i.test(v.lang + ' ' + v.name));
+  }
+  if (voice) utter.voice = voice;
+
+  utter.onend = () => {
+    if (!ttsState.active) return;
+    ttsState.idx++;
+    speakNextChunk();
+  };
+  utter.onerror = () => {
+    if (!ttsState.active) return;
+    ttsState.idx++;
+    speakNextChunk();
+  };
+  window.speechSynthesis.speak(utter);
+}
+
+function startBookTts() {
+  if (!('speechSynthesis' in window)) {
+    toast('Browser perangkat ini belum mendukung fitur Text-to-Voice.');
+    return;
+  }
+  const frame = $('#ebook-reader-frame');
+  let chunks = [];
+  let elements = [];
+
+  try {
+    const doc = frame?.contentDocument;
+    if (doc?.body) {
+      const blocks = [...doc.body.querySelectorAll('h1, h2, h3, p, li')].filter(el => el.innerText.trim().length > 0);
+      if (blocks.length) {
+        blocks.forEach(el => {
+          chunks.push(el.innerText.trim());
+          elements.push(el);
+        });
+      } else {
+        const raw = doc.body.innerText || '';
+        chunks = raw.split(/\n+/).map(s => s.trim()).filter(Boolean);
+      }
+    }
+  } catch {
+    toast('Tautan eksternal tidak mengizinkan pembacaan teks otomatis. Gunakan modul buku teks internal.');
+    return;
+  }
+
+  if (!chunks.length) {
+    toast('Tidak ada teks yang dapat dibaca pada modul ini.');
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+  ttsState.active = true;
+  ttsState.paused = false;
+  ttsState.chunks = chunks;
+  ttsState.elements = elements;
+  ttsState.idx = 0;
+
+  const playBtn = $('#tts-play-btn');
+  const pauseBtn = $('#tts-pause-btn');
+  const stopBtn = $('#tts-stop-btn');
+  if (playBtn) playBtn.textContent = '🔄 Ulangi';
+  if (pauseBtn) { pauseBtn.hidden = false; pauseBtn.textContent = '⏸ Jeda'; }
+  if (stopBtn) stopBtn.hidden = false;
+
+  speakNextChunk();
+}
+
+/* ============================================================================
+   ALKES & PRE-ORDER (PO) — ADMIN & PESERTA (POIN 5)
+   ============================================================================ */
+function renderAdminAlkesTab(el) {
+  el.innerHTML = `
+    <div class="panel-heading"><h2>Katalog Jualan Alkes & Pre-Order (PO)</h2><span>${state.alkes.length} Produk</span></div>
+
+    <form data-form="create-alkes" class="card" style="border-color:#86efac;background:#f0fdf4">
+      <h3 style="margin:0 0 10px;font-size:15.5px;color:var(--navy)">➕ Tambah Katalog Alkes / Produk Baru</h3>
+      <div class="grid-3">
+        <div class="field"><label>Nama Alkes / Produk</label><input name="name" required placeholder="Contoh: Set Instrumen Hecting Minor"></div>
+        <div class="field"><label>Harga Jual (Rp)</label><input type="number" name="price" min="1000" required placeholder="250000"></div>
+        <div class="field"><label>Satuan</label><input name="unit" value="Set" required placeholder="Set / Unit / Box / Pcs"></div>
+        <div class="field">
+          <label>Kategori</label>
+          <select name="kind">
+            <option value="alkes">Alat Kesehatan (Alkes)</option>
+            <option value="book_physical">Buku Cetak / Modul</option>
+            <option value="baju">Seragam / Atribut</option>
+          </select>
+        </div>
+        <div class="field"><label>Status & Estimasi PO</label><input name="estimate" value="Pre-Order (PO 3–5 Hari)" placeholder="Ready Stock / PO 3–5 Hari"></div>
+        <div class="field"><label>Foto Produk (Otomatis Kompres)</label><input type="file" name="imageFile" accept="image/*"></div>
+      </div>
+      <div class="field"><label>Spesifikasi & Keterangan Produk</label><textarea name="description" rows="2" placeholder="Kelengkapan isi paket, merek, garansi…"></textarea></div>
+      <button type="submit" class="button green">Simpan ke Katalog Jualan</button>
+    </form>
+
+    <!-- PESANAN & PRE-ORDER (PO) MASUK -->
+    <div class="card">
+      <h3 style="margin:0 0 10px;font-size:15.5px;color:var(--navy)">📦 Pesanan & Pre-Order (PO) Masuk (${state.alkesOrders.length})</h3>
+      ${state.alkesOrders.length ? state.alkesOrders.map(ord => {
+        const usr = state.users.find(u => u.id === ord.userId) || {};
+        const itemSummary = (ord.items || []).map(it => `${it.name} (${it.qty} ${it.unit})`).join(', ');
+        return `
+          <div class="row spread" style="padding:10px 0;border-bottom:1px solid #f1f5f9;flex-wrap:wrap;gap:8px">
+            <div>
+              <strong>${esc(usr.fullTitleName || usr.name || ord.userId)}</strong> · <span style="color:var(--green);font-weight:800">${money(ord.totalAmount)}</span>
+              <div style="font-size:12.5px">${esc(itemSummary)}</div>
+              <div style="font-size:12px;color:var(--muted)">Alamat/Catatan: ${esc(ord.shippingNote || '-')}</div>
+            </div>
+            <div class="row" style="flex-wrap:wrap">
+              <span class="status ${ord.status === 'confirmed' ? 'approved' : ord.status === 'rejected' ? 'rejected' : 'pending'}">
+                ${ord.status === 'confirmed' ? `PO Dikonfirmasi (${esc(ord.receiptNumber || 'Lunas')})` : ord.status === 'rejected' ? 'Ditolak' : 'Menunggu Konfirmasi'}
+              </span>
+              ${ord.proofPath ? `<button type="button" class="button small light" data-action="view-proof" data-path="${esc(ord.proofPath)}">Bukti Bayar</button>` : ''}
+              ${ord.status === 'pending' ? `
+                <button type="button" class="button small green" data-action="review-alkes-order" data-id="${esc(ord.id)}" data-decision="confirmed">Konfirmasi PO</button>
+                <button type="button" class="button small danger" data-action="review-alkes-order" data-id="${esc(ord.id)}" data-decision="rejected">Tolak</button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('') : '<p class="empty">Belum ada pesanan / PO masuk.</p>'}
+    </div>
+
+    <!-- KATALOG TERPASANG -->
+    <h3 style="font-size:15.5px;color:var(--navy);margin:14px 0 8px">Daftar Katalog Alkes (${state.alkes.length})</h3>
+    <div class="grid-3">
+      ${state.alkes.map(it => `
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between">
+          <div>
+            ${it.imagePath ? `<img data-img-path="${esc(it.imagePath)}" src="./assets/logo.png" alt="${esc(it.name)}" style="width:100%;height:140px;object-fit:cover;border-radius:8px;margin-bottom:8px">` : ''}
+            <div class="row spread"><strong>${esc(it.name)}</strong><span class="pill">${esc(it.estimate || 'PO')}</span></div>
+            <div style="color:var(--green);font-weight:800;margin:4px 0">${money(it.price)} / ${esc(it.unit)}</div>
+            <p class="muted" style="font-size:12.5px">${esc(it.description || '')}</p>
+          </div>
+          <button type="button" class="button small danger" data-action="delete-doc" data-col="alkes" data-id="${esc(it.id)}">Hapus Produk</button>
+        </div>
+      `).join('') || '<p class="empty">Belum ada produk dalam katalog.</p>'}
+    </div>
+  `;
+}
+
+function renderMemberAlkesTab(el) {
+  const items = state.alkes.filter(a => a.published && !a.archived);
+  const myOrders = state.alkesOrders.filter(o => o.userId === state.user.uid);
+
+  el.innerHTML = `
+    <div class="panel-heading"><h2>Katalog Alkes & Pre-Order (PO)</h2><span>${items.length} Produk</span></div>
+    <div class="grid-3">
+      ${items.map(it => `
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between">
+          <div>
+            ${it.imagePath ? `<img data-img-path="${esc(it.imagePath)}" src="./assets/logo.png" alt="${esc(it.name)}" style="width:100%;height:150px;object-fit:cover;border-radius:8px;margin-bottom:8px">` : ''}
+            <div class="row spread">
+              <strong>${esc(it.name)}</strong>
+              <span class="pill">${esc(it.estimate || 'Pre-Order')}</span>
+            </div>
+            <div style="color:var(--green);font-weight:800;font-size:16px;margin:4px 0">${money(it.price)} / ${esc(it.unit)}</div>
+            <p class="muted" style="font-size:12.5px">${esc(it.description || '')}</p>
+          </div>
+          <button type="button" class="button small green" data-action="order-alkes-modal" data-id="${esc(it.id)}">🛒 Pesan / PO Sekarang</button>
+        </div>
+      `).join('') || '<p class="empty">Belum ada produk alkes tersedia.</p>'}
+    </div>
+
+    <h3 style="font-size:15.5px;color:var(--navy);margin:18px 0 8px">Riwayat Pesanan & PO Saya (${myOrders.length})</h3>
+    ${myOrders.length ? myOrders.map(ord => `
+      <div class="card">
+        <div class="row spread" style="flex-wrap:wrap">
+          <div>
+            <strong>${esc((ord.items || []).map(i => `${i.name} × ${i.qty}`).join(', '))}</strong>
+            <div style="font-size:12.5px;color:var(--muted)">Total: <b>${money(ord.totalAmount)}</b> · ${esc(ord.shippingNote || '')}</div>
+          </div>
+          <span class="status ${ord.status === 'confirmed' ? 'approved' : ord.status === 'rejected' ? 'rejected' : 'pending'}">
+            ${ord.status === 'confirmed' ? `PO Dikonfirmasi (${esc(ord.receiptNumber || 'Lunas')})` : ord.status === 'rejected' ? 'Ditolak' : 'Menunggu Konfirmasi Admin'}
+          </span>
+        </div>
+      </div>
+    `).join('') : '<p class="empty">Anda belum memiliki riwayat pesanan / PO.</p>'}
+  `;
+}
+
+/* ============================================================================
+   PESERTA & MASTER ANGKATAN (POIN 10: BUAT ANGKATAN DULU -> DROPDOWN)
+   ============================================================================ */
+function renderAdminUsersTab(el) {
+  const cms = state.settings || {};
+  const masterBatches = Array.isArray(cms.batches) ? cms.batches : [];
+  const allBatchNames = getAllBatches();
+
+  el.innerHTML = `
+    <div class="panel-heading"><h2>Peserta & Master Angkatan</h2><span>${state.users.length} Akun</span></div>
+
+    <!-- MANAJEMEN MASTER ANGKATAN (POIN 10) -->
+    <div class="card" style="border-color:#bfdbfe;background:#f8fbff">
+      <h3 style="margin:0 0 8px;font-size:15.5px;color:var(--navy)">🏷️ Manajemen Master Angkatan (Otomatis Jadi Dropdown di Semua Form)</h3>
+      <form data-form="add-master-batch" class="row" style="flex-wrap:wrap;margin-bottom:10px">
+        <input name="batchName" placeholder="Nama Angkatan Baru (Contoh: Angkatan 1 - 2026)" required style="flex:1;min-width:220px">
+        <input name="batchNote" placeholder="Keterangan / Tahun (Opsional)" style="flex:1;min-width:180px">
+        <button type="submit" class="button navy small">+ Buat Angkatan</button>
+      </form>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${allBatchNames.length ? allBatchNames.map(bName => {
+          const count = state.users.filter(u => String(u.batch || '').trim() === bName).length;
+          const isMaster = masterBatches.some(x => (typeof x === 'string' ? x : x.name) === bName);
+          return `
+            <span class="pill" style="background:#fff;border:1px solid var(--border);color:var(--navy)">
+              <b>${esc(bName)}</b> (${count} peserta)
+              ${isMaster ? `<button type="button" class="text-button" style="color:var(--danger);margin-left:4px" data-action="remove-master-batch" data-name="${esc(bName)}" title="Hapus Angkatan">×</button>` : ''}
+            </span>
+          `;
+        }).join('') : '<small class="muted">Belum ada angkatan dibuat. Buat angkatan pertama di atas.</small>'}
+      </div>
+    </div>
+
+    ${state.users.map(u => `
+      <div class="card">
+        <div class="row spread" style="flex-wrap:wrap">
+          <div class="row">
+            ${avatarHtml(u, 44)}
+            <div>
+              <strong>${esc(u.fullTitleName || u.name)}</strong>
+              <div style="font-size:12px;color:var(--muted)">${esc(u.email || '')} · ${esc(u.institution || '-')} · Angkatan: <b>${esc(u.batch || 'Belum diatur')}</b></div>
+            </div>
+          </div>
+          <div class="row" style="flex-wrap:wrap">
+            <span class="status ${u.status === 'approved' ? 'approved' : 'pending'}">${esc(u.status)}</span>
+            <button type="button" class="button small light" data-action="edit-user-admin" data-uid="${esc(u.id)}">Kelola Akun & Angkatan</button>
+          </div>
+        </div>
+      </div>
+    `).join('')}
+  `;
+}
+
+/* ============================================================================
+   ADMIN PENGATURAN PORTAL, VIDEO BERANDA & BACKUP / RESTORE
    ============================================================================ */
 function renderAdminCmsTab(el) {
   const cms = state.settings || {};
@@ -1239,11 +2207,11 @@ function renderAdminCmsTab(el) {
     <div class="panel-heading"><h2>Pengaturan Portal & Backup</h2><span>Admin</span></div>
 
     <div class="card" style="border-color:#86efac;background:#f0fdf4">
-      <h3 style="margin:0 0 6px;font-size:16px;color:var(--navy)">💾 Backup & Restore Data</h3>
-      <p class="muted" style="font-size:13px;margin:0 0 12px">Unduh cadangan seluruh database dalam format JSON, atau unggah file backup untuk memulihkan data aplikasi.</p>
+      <h3 style="margin:0 0 6px;font-size:15.5px;color:var(--navy)">💾 Backup & Restore Data</h3>
+      <p class="muted" style="font-size:13px;margin:0 0 10px">Unduh cadangan seluruh database dalam format JSON, atau unggah file backup untuk memulihkan data.</p>
       <div class="actions">
-        <button type="button" class="button green" data-action="download-backup-json">⬇️ Download Backup (.json)</button>
-        <label class="button outline" style="cursor:pointer;margin:0">
+        <button type="button" class="button green small" data-action="download-backup-json">⬇️ Download Backup (.json)</button>
+        <label class="button outline small" style="cursor:pointer;margin:0">
           ⬆️ Upload & Terapkan Backup (.json)
           <input type="file" accept=".json,application/json" data-action="upload-restore-json" hidden>
         </label>
@@ -1251,7 +2219,7 @@ function renderAdminCmsTab(el) {
     </div>
 
     <form data-form="save-cms-settings" class="card">
-      <h3 style="margin:0 0 12px;font-size:16px;color:var(--navy)">Identitas, Video Beranda & Konsultasi</h3>
+      <h3 style="margin:0 0 12px;font-size:15.5px;color:var(--navy)">Identitas, Video Beranda & Rekening Pembayaran</h3>
       <div class="grid-2">
         <div class="field"><label>Nama Brand Header</label><input name="logoText" value="${esc(cms.logoText || 'HAURA')}" required></div>
         <div class="field"><label>Judul Utama Beranda</label><input name="welcomeTitle" value="${esc(cms.welcomeTitle || 'Tumbuh bersama. Merawat lebih baik.')}" required></div>
@@ -1263,7 +2231,7 @@ function renderAdminCmsTab(el) {
         <div class="field">
           <label>Unggah Video Beranda (MP4 / WebM)</label>
           <input type="file" name="videoFile" accept="video/mp4,video/webm">
-          ${cms.videoPath ? `<small style="color:#166534;display:block;margin-top:4px">Video terpasang: ${esc(cms.videoPath)} <button type="button" class="text-button" data-action="remove-hero-video" style="color:#b91c1c">Hapus Video</button></small>` : ''}
+          ${cms.videoPath ? `<small style="color:#166534;display:block;margin-top:4px">Video terpasang <button type="button" class="text-button" data-action="remove-hero-video" style="color:var(--danger)">Hapus Video</button></small>` : ''}
         </div>
         <div class="field">
           <label>Atau Tautan Video (YouTube / Google Drive)</label>
@@ -1271,14 +2239,8 @@ function renderAdminCmsTab(el) {
         </div>
       </div>
       <div class="grid-2">
-        <div class="field">
-          <label>Unggah Gambar QRIS Pembayaran</label>
-          <input type="file" name="qrisFile" accept="image/*">
-        </div>
-        <div class="field">
-          <label>Informasi Rekening Transfer</label>
-          <textarea name="paymentInfo" rows="2">${esc(cms.paymentInfo || '')}</textarea>
-        </div>
+        <div class="field"><label>Unggah Gambar QRIS Pembayaran</label><input type="file" name="qrisFile" accept="image/*"></div>
+        <div class="field"><label>Informasi Rekening Transfer</label><textarea name="paymentInfo" rows="2">${esc(cms.paymentInfo || '')}</textarea></div>
       </div>
       <button type="submit" class="button navy">Simpan Pengaturan</button>
     </form>
@@ -1286,7 +2248,7 @@ function renderAdminCmsTab(el) {
 }
 
 /* ============================================================================
-   TAB PELATIHAN, EVALUASI INTERAKTIF, MODUL & ALKES
+   PROGRAM & EVALUASI
    ============================================================================ */
 function renderMemberProgramsTab(el) {
   const progs = state.programs.filter(p => p.published && !p.archived);
@@ -1340,11 +2302,35 @@ function renderMemberProgramsTab(el) {
   `;
 }
 
+function renderAdminProgramsTab(el) {
+  el.innerHTML = `
+    <div class="panel-heading"><h2>Program Pelatihan</h2><span>${state.programs.length} Program</span></div>
+    <form data-form="create-program" class="card">
+      <h3 style="margin:0 0 10px;font-size:15px">Tambah Program Baru</h3>
+      <div class="grid-3">
+        <div class="field"><label>Judul Program</label><input name="title" required></div>
+        <div class="field"><label>Biaya Total (Rp)</label><input type="number" name="totalFee" value="0" min="0" required></div>
+        <div class="field"><label>DP Minimal (Rp)</label><input type="number" name="minDownPayment" value="0" min="0"></div>
+      </div>
+      <div class="field"><label>Deskripsi</label><textarea name="description" rows="2" required></textarea></div>
+      <button type="submit" class="button green small">Simpan Program</button>
+    </form>
+    ${state.programs.map(p => `
+      <div class="card">
+        <div class="row spread">
+          <div><strong>${esc(p.title)}</strong> · <span class="pill">${money(HauraFinance.programFee(p))}</span></div>
+          <button type="button" class="button small danger" data-action="delete-doc" data-col="programs" data-id="${esc(p.id)}">Hapus</button>
+        </div>
+      </div>
+    `).join('')}
+  `;
+}
+
 function renderMemberEvaluationsTab(el) {
   if (state.activeExam) {
     const ev = state.activeExam;
     el.innerHTML = `
-      <div class="panel-heading"><h2>${esc(ev.title)}</h2><span id="exam-timer-badge" class="pill">Waktu Berjalan</span></div>
+      <div class="panel-heading"><h2>${esc(ev.title)}</h2><span class="pill">Waktu Berjalan</span></div>
       <form data-form="submit-exam-answers" data-id="${esc(ev.id)}">
         ${(ev.questions || []).map((q, idx) => `
           <div class="card">
@@ -1388,220 +2374,17 @@ function renderMemberEvaluationsTab(el) {
   `;
 }
 
-function renderMemberEbooksTab(el) {
-  el.innerHTML = `
-    <div class="panel-heading"><h2>Modul & E-Book</h2><span>${state.ebooks.length} Modul</span></div>
-    ${state.ebooks.map(b => `
-      <div class="card">
-        <div class="row spread" style="flex-wrap:wrap">
-          <div>
-            <strong>${esc(b.title)}</strong>
-            <div style="font-size:12.5px;color:var(--muted)">${esc(b.description || 'Modul Pembelajaran Haura Institute')}</div>
-          </div>
-          <button type="button" class="button small navy" data-action="open-ebook" data-id="${esc(b.id)}">Baca Modul</button>
-        </div>
-      </div>
-    `).join('') || '<p class="empty">Belum ada modul tersedia.</p>'}
-  `;
-}
-
-function renderMemberAlkesTab(el) {
-  const items = state.alkes.filter(a => a.published && !a.archived);
-  el.innerHTML = `
-    <div class="panel-heading"><h2>Alkes & Produk</h2><span>${items.length} Item</span></div>
-    <div class="grid-3">
-      ${items.map(it => `
-        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between">
-          <div>
-            ${it.imagePath ? `<img data-img-path="${esc(it.imagePath)}" src="./assets/logo.png" alt="${esc(it.name)}" style="width:100%;height:150px;object-fit:cover;border-radius:8px;margin-bottom:8px">` : ''}
-            <strong>${esc(it.name)}</strong>
-            <div style="color:var(--green);font-weight:800;margin:4px 0">${money(it.price)} / ${esc(it.unit)}</div>
-            <p class="muted" style="font-size:12.5px">${esc(it.description || '')}</p>
-          </div>
-          <button type="button" class="button small green" data-action="order-alkes-modal" data-id="${esc(it.id)}">Pesan</button>
-        </div>
-      `).join('') || '<p class="empty">Belum ada produk tersedia.</p>'}
-    </div>
-  `;
-}
-
-function renderAdminUsersTab(el) {
-  const batches = [...new Set(state.users.map(u => String(u.batch || '').trim()).filter(Boolean))];
-  el.innerHTML = `
-    <div class="panel-heading"><h2>Peserta & Angkatan</h2><span>${state.users.length} Akun</span></div>
-
-    <details style="margin-bottom:14px">
-      <summary>🌐 Kelola Story & Postingan Komunitas (Per Akun / Per Angkatan / Kolektif)</summary>
-      <div class="grid-3" style="margin-top:10px">
-        <form data-form="admin-del-user-posts" class="card" style="margin:0">
-          <label style="font-size:12px;font-weight:700">Hapus Per Akun</label>
-          <select name="targetUid" required style="margin:6px 0">
-            <option value="">-- Pilih Akun --</option>
-            ${state.users.map(u => `<option value="${esc(u.id)}">${esc(u.fullTitleName || u.name)}</option>`).join('')}
-          </select>
-          <label style="font-size:12px"><input type="checkbox" name="onlyStories"> Hanya Story</label>
-          <button type="submit" class="button small danger" style="width:100%;margin-top:6px">Hapus</button>
-        </form>
-        <form data-form="admin-del-batch-posts" class="card" style="margin:0">
-          <label style="font-size:12px;font-weight:700">Hapus Per Angkatan</label>
-          <select name="batch" required style="margin:6px 0">
-            <option value="">-- Pilih Angkatan --</option>
-            ${batches.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}
-          </select>
-          <label style="font-size:12px"><input type="checkbox" name="onlyStories"> Hanya Story</label>
-          <button type="submit" class="button small danger" style="width:100%;margin-top:6px">Hapus</button>
-        </form>
-        <div class="card" style="margin:0;display:flex;flex-direction:column;justify-content:space-between">
-          <strong style="font-size:12px">Hapus Kolektif</strong>
-          <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
-            <button type="button" class="button small outline" data-action="admin-del-collective-stories">Hapus Semua Story</button>
-            <button type="button" class="button small danger" data-action="admin-del-collective-all">Hapus Semua Post & Story</button>
-          </div>
-        </div>
-      </div>
-    </details>
-
-    ${state.users.map(u => `
-      <div class="card">
-        <div class="row spread" style="flex-wrap:wrap">
-          <div class="row">
-            ${avatarHtml(u, 44)}
-            <div>
-              <strong>${esc(u.fullTitleName || u.name)}</strong>
-              <div style="font-size:12px;color:var(--muted)">${esc(u.email || '')} · ${esc(u.institution || '-')} · Angkatan: <b>${esc(u.batch || '-')}</b></div>
-            </div>
-          </div>
-          <div class="row" style="flex-wrap:wrap">
-            <span class="status ${u.status === 'approved' ? 'approved' : 'pending'}">${esc(u.status)}</span>
-            <button type="button" class="button small light" data-action="edit-user-admin" data-uid="${esc(u.id)}">Kelola Akun</button>
-          </div>
-        </div>
-      </div>
-    `).join('')}
-  `;
-}
-
-function renderAdminProgramsTab(el) {
-  el.innerHTML = `
-    <div class="panel-heading"><h2>Program Pelatihan</h2><span>${state.programs.length} Program</span></div>
-    <form data-form="create-program" class="card">
-      <h3 style="margin:0 0 10px;font-size:15px">Tambah Program Baru</h3>
-      <div class="grid-3">
-        <div class="field"><label>Judul Program</label><input name="title" required></div>
-        <div class="field"><label>Biaya Total (Rp)</label><input type="number" name="totalFee" value="0" min="0" required></div>
-        <div class="field"><label>DP Minimal (Rp)</label><input type="number" name="minDownPayment" value="0" min="0"></div>
-      </div>
-      <div class="field"><label>Deskripsi</label><textarea name="description" rows="2" required></textarea></div>
-      <button type="submit" class="button green small">Simpan Program</button>
-    </form>
-    ${state.programs.map(p => `
-      <div class="card">
-        <div class="row spread">
-          <div><strong>${esc(p.title)}</strong> · <span class="pill">${money(HauraFinance.programFee(p))}</span></div>
-          <button type="button" class="button small danger" data-action="delete-doc" data-col="programs" data-id="${esc(p.id)}">Hapus</button>
-        </div>
-      </div>
-    `).join('')}
-  `;
-}
-
-function renderAdminFinanceTab(el) {
-  const recap = HauraFinance.calculateRecap(state.enrollments, state.chatPayments, state.alkesOrders, state.expenses, 'ALL', state.accessPayments);
-  const pendingChat = state.chatPayments.filter(c => c.status === 'pending');
-
-  el.innerHTML = `
-    <div class="panel-heading"><h2>Keuangan</h2><span>Kas Bersih: ${money(recap.netCash)}</span></div>
-    <div class="grid-3" style="margin-bottom:14px">
-      <div class="card"><b>Total Pemasukan</b><div style="font-size:20px;font-weight:800;color:var(--green)">${money(recap.confirmedCashIn)}</div></div>
-      <div class="card"><b>Total Pengeluaran</b><div style="font-size:20px;font-weight:800;color:var(--danger)">${money(recap.totalExpense)}</div></div>
-      <div class="card"><b>Sisa Piutang</b><div style="font-size:20px;font-weight:800;color:var(--navy)">${money(recap.remainingReceivables)}</div></div>
-    </div>
-
-    ${pendingChat.length ? `
-      <h3 style="font-size:15px;margin:10px 0">Verifikasi Langganan Konsultasi SBAR (${pendingChat.length})</h3>
-      ${pendingChat.map(cp => {
-        const usr = state.users.find(u => u.id === cp.userId) || {};
-        return `
-          <div class="card">
-            <div class="row spread" style="flex-wrap:wrap">
-              <div>
-                <strong>${esc(usr.fullTitleName || usr.name || cp.userId)}</strong> · ${money(cp.amount)} (${esc(cp.durationLabel)})
-              </div>
-              <div class="row">
-                ${cp.proofPath ? `<button type="button" class="button small light" data-action="view-proof" data-path="${esc(cp.proofPath)}">Lihat Bukti</button>` : ''}
-                <button type="button" class="button small green" data-action="review-chat-pay" data-id="${esc(cp.id)}" data-decision="confirmed">Setujui</button>
-                <button type="button" class="button small danger" data-action="review-chat-pay" data-id="${esc(cp.id)}" data-decision="rejected">Tolak</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }).join('')}
-    ` : ''}
-
-    <div class="card">
-      <h3 style="margin:0 0 10px;font-size:15px">Input Pembayaran Tunai Peserta</h3>
-      <form data-form="admin-cash-payment" class="grid-3">
-        <div class="field">
-          <label>Peserta</label>
-          <select name="userId" required>
-            ${state.users.map(u => `<option value="${esc(u.id)}">${esc(u.fullTitleName || u.name)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="field">
-          <label>Program</label>
-          <select name="programId" required>
-            ${state.programs.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="field"><label>Nominal (Rp)</label><input type="number" name="amount" min="0" required></div>
-        <div class="field" style="grid-column:1/-1">
-          <label><input type="checkbox" name="markAsPaidFull"> Tandai Lunas</label>
-          <button type="submit" class="button small green" style="margin-left:12px">Simpan & Terbitkan Kuitansi</button>
-        </div>
-      </form>
-    </div>
-  `;
-}
-
 function renderAdminEvalsTab(el) {
   el.innerHTML = `
     <div class="panel-heading"><h2>Evaluasi</h2><span>${state.evaluations.length} Paket</span></div>
     ${state.evaluations.map(ev => `
       <div class="card">
         <div class="row spread">
-          <div><strong>${esc(ev.title)}</strong> · ${esc(ev.programTitle)} (${ev.questions?.length || 0} soal)</div>
+          <div><strong>${esc(ev.title)}</strong> · ${esc(ev.programTitle)} · Angkatan: <b>${esc(ev.targetBatch || 'ALL')}</b> (${ev.questions?.length || 0} soal)</div>
           <span class="status ${ev.active ? 'approved' : 'pending'}">${ev.active ? 'Aktif' : 'Nonaktif'}</span>
         </div>
       </div>
     `).join('') || '<p class="empty">Belum ada paket evaluasi.</p>'}
-  `;
-}
-
-function renderAdminEbooksTab(el) {
-  el.innerHTML = `
-    <div class="panel-heading"><h2>Modul & E-Book</h2><span>${state.ebooks.length} Modul</span></div>
-    ${state.ebooks.map(b => `
-      <div class="card">
-        <div class="row spread">
-          <strong>${esc(b.title)}</strong>
-          <button type="button" class="button small danger" data-action="delete-doc" data-col="ebooks" data-id="${esc(b.id)}">Hapus</button>
-        </div>
-      </div>
-    `).join('') || '<p class="empty">Belum ada modul.</p>'}
-  `;
-}
-
-function renderAdminAlkesTab(el) {
-  el.innerHTML = `
-    <div class="panel-heading"><h2>Alkes & Produk</h2><span>${state.alkes.length} Item</span></div>
-    ${state.alkes.map(it => `
-      <div class="card">
-        <div class="row spread">
-          <strong>${esc(it.name)} — ${money(it.price)}</strong>
-          <button type="button" class="button small danger" data-action="delete-doc" data-col="alkes" data-id="${esc(it.id)}">Hapus</button>
-        </div>
-      </div>
-    `).join('') || '<p class="empty">Belum ada item katalog.</p>'}
   `;
 }
 
@@ -1642,7 +2425,7 @@ function bindCollections() {
   state.unsubs.push(B.onSnapshot(B.col('programs'), snap => {
     state.programs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     if (!state.user) renderPublic();
-    else if (state.tab === 'programs' || state.tab === 'admin-programs') renderPortal();
+    else if (['programs', 'admin-programs', 'admin-certs', 'admin-finance', 'admin-ebooks'].includes(state.tab)) renderPortal();
   }));
   state.unsubs.push(B.onSnapshot(B.col('news'), snap => {
     state.news = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -1676,7 +2459,7 @@ function bindCollections() {
   }));
   state.unsubs.push(B.onSnapshot(B.col('enrollments'), snap => {
     state.enrollments = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    if (['programs', 'certificates', 'admin-finance'].includes(state.tab)) renderPortal();
+    if (['programs', 'certificates', 'admin-finance', 'admin-certs'].includes(state.tab)) renderPortal();
   }));
   state.unsubs.push(B.onSnapshot(B.col('chatPayments'), snap => {
     state.chatPayments = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -1687,11 +2470,11 @@ function bindCollections() {
   }));
   state.unsubs.push(B.onSnapshot(B.col('certificates'), snap => {
     state.certificates = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    if (state.tab === 'certificates') renderPortal();
+    if (['certificates', 'admin-certs'].includes(state.tab)) renderPortal();
   }));
   state.unsubs.push(B.onSnapshot(B.col('evaluations'), snap => {
     state.evaluations = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    if (['evaluations', 'admin-evals'].includes(state.tab)) renderPortal();
+    if (['evaluations', 'admin-evals', 'admin-certs'].includes(state.tab)) renderPortal();
   }));
   state.unsubs.push(B.onSnapshot(B.col('evaluationSubmissions'), snap => {
     state.evaluationSubmissions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -1706,6 +2489,7 @@ function bindCollections() {
   }));
   state.unsubs.push(B.onSnapshot(B.col('alkesOrders'), snap => {
     state.alkesOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (['alkes', 'admin-alkes', 'admin-finance'].includes(state.tab)) renderPortal();
   }));
   state.unsubs.push(B.onSnapshot(B.col('expenses'), snap => {
     state.expenses = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -1733,6 +2517,9 @@ document.addEventListener('click', async e => {
     if (action === 'toggle-account-menu') {
       state.dropdownOpen = !state.dropdownOpen;
       renderAuthNav();
+    } else if (action === 'sync-now') {
+      await withBusy('Menyinkronkan data terbaru…', () => B.refreshNow());
+      toast('Data terbaru sudah tersinkron.');
     } else if (action === 'login') {
       await B.login();
     } else if (action === 'register') {
@@ -1743,7 +2530,7 @@ document.addEventListener('click', async e => {
       await B.changePassword();
     } else if (action === 'logout') {
       state.dropdownOpen = false;
-      await B.logout();
+      await withBusy('Keluar dari sesi…', () => B.logout());
       toast('Anda telah keluar.');
     } else if (action === 'nav-tab') {
       state.dropdownOpen = false;
@@ -1769,7 +2556,7 @@ document.addEventListener('click', async e => {
     } else if (action === 'edit-bio-modal') {
       showModal('Edit Bio Hai Link', `
         <form data-form="save-bio">
-          <div class="field"><label>Bio / Status Singkat</label><input name="bio" value="${esc(state.profile?.bio || '')}" maxlength="180" placeholder="Contoh: Perawat Klinis · Peserta Pelatihan Haura"></div>
+          <div class="field"><label>Bio / Status Singkat</label><input name="bio" value="${esc(state.profile?.bio || '')}" maxlength="180"></div>
           <button type="submit" class="button green">Simpan Bio</button>
         </form>
       `);
@@ -1777,7 +2564,7 @@ document.addEventListener('click', async e => {
       showModal('Buat Story (24 Jam)', `
         <form data-form="create-story">
           <div class="field"><label>Foto Story (Otomatis Terkompres)</label><input type="file" name="photo" accept="image/*" required></div>
-          <div class="field"><label>Keterangan Singkat</label><input name="text" maxlength="250" placeholder="Tulis keterangan story…"></div>
+          <div class="field"><label>Keterangan Singkat</label><input name="text" maxlength="250"></div>
           <button type="submit" class="button green">Bagikan Story</button>
         </form>
       `);
@@ -1800,17 +2587,9 @@ document.addEventListener('click', async e => {
       form?.focus();
     } else if (action === 'delete-community-post') {
       if (!confirm('Hapus konten ini?')) return;
-      await B.deleteCommunityContent({ mode: 'single', postId: btn.dataset.id });
+      await withBusy('Menghapus konten…', () => B.deleteCommunityContent({ mode: 'single', postId: btn.dataset.id }));
       closeModal();
       toast('Konten dihapus.');
-    } else if (action === 'admin-del-collective-stories') {
-      if (!confirm('Hapus semua story aktif di Hai Link?')) return;
-      const res = await B.deleteCommunityContent({ mode: 'collective', onlyStories: true });
-      toast(`${res.deletedCount || 0} story dihapus.`);
-    } else if (action === 'admin-del-collective-all') {
-      if (!confirm('Hapus seluruh postingan dan story di Hai Link?')) return;
-      const res = await B.deleteCommunityContent({ mode: 'collective', onlyStories: false });
-      toast(`${res.deletedCount || 0} konten dihapus.`);
     } else if (action === 'start-direct-chat') {
       state.activeDirectPeerUid = btn.dataset.uid;
       state.tab = 'directchat';
@@ -1838,8 +2617,7 @@ document.addEventListener('click', async e => {
         </div>
       `);
     } else if (action === 'download-backup-json') {
-      toast('Menyiapkan file backup…');
-      const data = await B.exportBackup();
+      const data = await withBusy('Menyiapkan file backup…', () => B.exportBackup());
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1851,18 +2629,81 @@ document.addEventListener('click', async e => {
     } else if (action === 'remove-hero-video') {
       if (!confirm('Hapus video beranda?')) return;
       const next = Object.assign({}, state.settings, { videoPath: '', videoUrl: '' });
-      await B.setDoc(B.doc('settings', 'public'), next, { merge: true });
+      await withBusy('Menghapus video…', () => B.setDoc(B.doc('settings', 'public'), next, { merge: true }));
       toast('Video beranda dihapus.');
+    } else if (action === 'clear-cert-asset') {
+      const key = btn.dataset.key;
+      if (!key) return;
+      const cfg = Object.assign({}, state.settings?.certConfig || {}, { [key]: '' });
+      await withBusy('Menghapus aset sertifikat…', () => B.saveCertConfig(cfg));
+      toast('Aset sertifikat dihapus.');
+    } else if (action === 'admin-preview-cert') {
+      const cert = state.certificates.find(c => c.id === btn.dataset.id);
+      if (!cert) return;
+      const usr = state.users.find(u => u.id === cert.userId) || {};
+      const html = buildCertificatePagesHtml(cert, usr, state.settings?.certConfig || {}, state.settings || {});
+      showModal('Pratinjau Sertifikat 2 Lembar', `<div style="margin-bottom:10px"><button type="button" class="button small green" onclick="window.print()">🖨️ Cetak / Simpan PDF 2 Lembar</button></div>${html}`);
+    } else if (action === 'edit-cert-modal') {
+      const cert = state.certificates.find(c => c.id === btn.dataset.id);
+      if (!cert) return;
+      showModal('Edit Nilai & Data Sertifikat', `
+        <form data-form="edit-certificate" data-id="${esc(cert.id)}">
+          <div class="field"><label>Nama Penerima Sertifikat</label><input name="recipientName" value="${esc(cert.recipientName || '')}" required></div>
+          <div class="grid-2">
+            <div class="field"><label>Nilai Angka (0–100)</label><input type="number" step="0.01" min="0" max="100" name="score" value="${esc(cert.score ?? '')}"></div>
+            <div class="field"><label>Predikat</label><input name="predicate" value="${esc(cert.predicate || '')}"></div>
+          </div>
+          <div class="field"><label>Nomor Seri</label><input name="serial" value="${esc(cert.serial || '')}" required></div>
+          <div class="field"><label>Kompetensi Lembar ke-2 (Materi | JP)</label><textarea name="competencies" rows="5">${esc(cert.competencies || getProgramCompetenciesText(cert.programId, state.settings?.certConfig || {}))}</textarea></div>
+          <button type="submit" class="button green">Simpan Perubahan Sertifikat</button>
+        </form>
+      `);
+    } else if (action === 'recall-cert') {
+      if (!confirm('Tarik ulang sertifikat ini agar bisa diperbaiki dan diterbitkan kembali?')) return;
+      await withBusy('Menarik ulang sertifikat…', () => B.recallCertificate(btn.dataset.id));
+      toast('Sertifikat berhasil ditarik ulang.');
     } else if (action === 'review-chat-pay') {
-      await B.reviewChatPayment(btn.dataset.id, btn.dataset.decision);
+      await withBusy('Memproses konfirmasi…', () => B.reviewChatPayment(btn.dataset.id, btn.dataset.decision));
       toast('Status langganan konsultasi diperbarui.');
+    } else if (action === 'review-alkes-order') {
+      await withBusy('Memproses pesanan PO…', () => B.reviewAlkesOrder(btn.dataset.id, btn.dataset.decision));
+      toast('Status pesanan PO diperbarui.');
+    } else if (action === 'open-receipt') {
+      const enr = state.enrollments.find(e => e.id === btn.dataset.enrId);
+      const pay = (enr?.payments || []).find(p => p.id === btn.dataset.payId);
+      if (!enr || !pay) return;
+      const usr = state.users.find(u => u.id === enr.userId) || {};
+      const html = HauraFinance.buildReceiptHtml({
+        receiptNumber: pay.receiptNumber,
+        participantName: usr.fullTitleName || usr.name || enr.userId,
+        institution: usr.institution || '-',
+        programTitle: enr.programTitle,
+        label: pay.label || 'Pembayaran Pelatihan',
+        method: pay.method || 'cash',
+        amount: pay.amount,
+        billedTotal: enr.billedTotal,
+        paidAmount: enr.paidAmount,
+        remainingBalance: HauraFinance.remainingBalance(enr),
+        isPaidFull: HauraFinance.isPaidFull(enr),
+        confirmedAt: pay.confirmedAt
+      }, state.settings || {});
+      const w = window.open('', '_blank', 'width=820,height=720');
+      w.document.write(html);
+      w.document.close();
     } else if (action === 'view-proof') {
-      const url = await resolveImg(btn.dataset.path);
+      const url = await withBusy('Memuat bukti pembayaran…', () => resolveImg(btn.dataset.path));
       showModal('Bukti Pembayaran', url ? `<img src="${esc(url)}" alt="Bukti" style="max-height:72vh;margin:0 auto;display:block;border-radius:10px">` : '<p class="empty">Berkas tidak ditemukan.</p>');
+    } else if (action === 'remove-master-batch') {
+      const targetName = btn.dataset.name;
+      if (!confirm(`Hapus "${targetName}" dari daftar Master Angkatan?`)) return;
+      const current = Array.isArray(state.settings?.batches) ? state.settings.batches : [];
+      const next = current.filter(x => (typeof x === 'string' ? x : x.name) !== targetName);
+      await withBusy('Menyimpan Master Angkatan…', () => B.setDoc(B.doc('settings', 'public'), { batches: next }, { merge: true }));
+      toast('Angkatan dihapus dari daftar.');
     } else if (action === 'edit-user-admin') {
       const u = state.users.find(x => x.id === btn.dataset.uid);
       if (!u) return;
-      showModal('Kelola Akun Peserta', `
+      showModal('Kelola Akun & Angkatan Peserta', `
         <form data-form="admin-update-user" data-uid="${esc(u.id)}">
           <div class="field">
             <label>Status Akun</label>
@@ -1872,23 +2713,34 @@ document.addEventListener('click', async e => {
               <option value="rejected" ${u.status === 'rejected' ? 'selected' : ''}>Ditolak</option>
             </select>
           </div>
-          <div class="field"><label>Angkatan / Kelas</label><input name="batch" value="${esc(u.batch || '')}" placeholder="Contoh: Angkatan 1"></div>
+          <div class="field">
+            <label>Pilih Angkatan (Dropdown Master Angkatan)</label>
+            <select name="batch">
+              ${renderBatchOptionsHtml(u.batch || '', '-- Tanpa Angkatan --')}
+            </select>
+          </div>
           <div class="field"><label><input type="checkbox" name="chatAccess" ${u.chatAccess ? 'checked' : ''}> Aktifkan Akses Konsultasi SBAR</label></div>
           <button type="submit" class="button green">Simpan Perubahan</button>
         </form>
       `);
-    } else if (action === 'recall-cert') {
-      if (!confirm('Tarik dan batalkan sertifikat ini?')) return;
-      await B.recallCertificate(btn.dataset.id);
-      toast('Sertifikat ditarik.');
+    } else if (action === 'delete-ebook-group') {
+      if (!confirm('Hapus seluruh akses dan file untuk judul modul ini?')) return;
+      const parts = String(btn.dataset.key || '').split('__');
+      const toDel = state.ebooks.filter(b => `${b.title}__${b.htmlPath || b.url || ''}` === btn.dataset.key);
+      await withBusy('Menghapus modul…', async () => {
+        for (const item of toDel) {
+          await B.deleteDoc(B.doc('ebooks', item.id));
+        }
+      });
+      toast('Modul berhasil dihapus.');
     } else if (action === 'delete-doc') {
       if (!confirm('Hapus data ini?')) return;
-      await B.deleteDoc(B.doc(btn.dataset.col, btn.dataset.id));
+      await withBusy('Menghapus data…', () => B.deleteDoc(B.doc(btn.dataset.col, btn.dataset.id)));
       toast('Data dihapus.');
     } else if (action === 'start-exam') {
       const ev = state.evaluations.find(x => x.id === btn.dataset.id);
       if (!ev) return;
-      const started = await B.startEvaluation(ev.id);
+      const started = await withBusy('Memulai evaluasi…', () => B.startEvaluation(ev.id));
       if (started?.alreadySubmitted) {
         toast('Anda sudah menyelesaikan evaluasi ini.');
         return;
@@ -1903,19 +2755,34 @@ document.addEventListener('click', async e => {
     } else if (action === 'order-alkes-modal') {
       const item = state.alkes.find(x => x.id === btn.dataset.id);
       if (!item) return;
-      showModal(`Pesan ${item.name}`, `
-        <form data-form="submit-alkes-order" data-id="${esc(item.id)}">
-          <div class="field"><label>Jumlah (${esc(item.unit)})</label><input type="number" name="qty" value="1" min="1" max="500" required></div>
-          <div class="field"><label>Alamat Pengiriman / Catatan</label><textarea name="shippingNote" rows="2" required></textarea></div>
-          <div class="field"><label>Bukti Transfer</label><input type="file" name="proof" accept="image/*" required></div>
-          <button type="submit" class="button green">Kirim Pesanan</button>
+      const cms = state.settings || {};
+      showModal(`Pre-Order / Pesan ${item.name}`, `
+        <form data-form="submit-alkes-order" data-id="${esc(item.id)}" data-price="${Number(item.price || 0)}">
+          <div style="background:#f8fafc;padding:10px;border-radius:10px;margin-bottom:10px;font-size:13px">
+            Harga Satuan: <b>${money(item.price)} / ${esc(item.unit)}</b> · Estimasi: <b>${esc(item.estimate || 'Pre-Order')}</b>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>Jumlah (${esc(item.unit)})</label><input type="number" name="qty" id="po-qty-input" value="1" min="1" max="500" required></div>
+            <div class="field"><label>Total Pembayaran</label><input id="po-total-display" value="${money(item.price)}" readonly style="font-weight:800;color:var(--green);background:#f0fdf4"></div>
+          </div>
+          ${cms.paymentInfo ? `<div style="background:#eff6ff;padding:9px;border-radius:8px;font-size:12.5px;margin-bottom:10px;white-space:pre-line"><b>Info Transfer:</b>\n${esc(cms.paymentInfo)}</div>` : ''}
+          <div class="field"><label>Alamat Pengiriman Lengkap & Catatan (Ukuran/Varian)</label><textarea name="shippingNote" rows="2" required placeholder="Nama penerima, alamat lengkap, nomor WA, ukuran/varian…"></textarea></div>
+          <div class="field"><label>Unggah Bukti Transfer</label><input type="file" name="proof" accept="image/*" required></div>
+          <button type="submit" class="button green">Kirim Pesanan / PO</button>
         </form>
       `);
+      const qtyInp = $('#po-qty-input');
+      const totDisp = $('#po-total-display');
+      if (qtyInp && totDisp) {
+        qtyInp.oninput = () => {
+          totDisp.value = money(Math.max(1, Number(qtyInp.value || 1)) * Number(item.price || 0));
+        };
+      }
     } else if (action === 'print-cert-modal') {
       const cert = state.certificates.find(c => c.id === btn.dataset.id);
       if (!cert) return;
       const html = buildCertificatePagesHtml(cert, state.profile, state.settings?.certConfig || {}, state.settings || {});
-      showModal('Sertifikat', `<div style="margin-bottom:10px"><button type="button" class="button small green" onclick="window.print()">🖨️ Cetak / Simpan PDF</button></div>${html}`);
+      showModal('Sertifikat 2 Lembar', `<div style="margin-bottom:10px"><button type="button" class="button small green" onclick="window.print()">🖨️ Cetak / Simpan PDF 2 Lembar</button></div>${html}`);
     } else if (action === 'open-charity') {
       const cms = state.settings || {};
       showModal(cms.charity?.title || 'Celengan Amal Haura', `
@@ -1949,17 +2816,40 @@ document.addEventListener('click', async e => {
     } else if (action === 'open-ebook') {
       const eb = state.ebooks.find(x => x.id === btn.dataset.id);
       if (!eb) return;
+      stopTts();
       $('#ebook-reader').style.display = 'flex';
       $('#ebook-reader-title').textContent = eb.title;
+      populateTtsVoices();
       const frame = $('#ebook-reader-frame');
       if (eb.kind === 'html' && eb.htmlPath) {
-        const html = await B.readHtmlFile(eb.htmlPath);
+        const html = await withBusy('Membuka buku digital…', () => B.readHtmlFile(eb.htmlPath));
         frame.srcdoc = html || '<p>Modul tidak ditemukan.</p>';
       } else if (eb.url) {
         frame.removeAttribute('srcdoc');
         frame.src = eb.url;
       }
+    } else if (action === 'tts-toggle') {
+      startBookTts();
+    } else if (action === 'tts-pause') {
+      if (!('speechSynthesis' in window)) return;
+      const pauseBtn = $('#tts-pause-btn');
+      if (ttsState.paused) {
+        window.speechSynthesis.resume();
+        ttsState.paused = false;
+        if (pauseBtn) pauseBtn.textContent = '⏸ Jeda';
+      } else {
+        window.speechSynthesis.pause();
+        ttsState.paused = true;
+        if (pauseBtn) pauseBtn.textContent = '▶️ Lanjut';
+      }
+    } else if (action === 'tts-stop') {
+      stopTts();
+    } else if (action === 'toggle-fullscreen-ebook') {
+      const elR = $('#ebook-reader');
+      if (!document.fullscreenElement) elR?.requestFullscreen?.().catch(() => {});
+      else document.exitFullscreen?.().catch(() => {});
     } else if (action === 'close-ebook') {
+      stopTts();
       $('#ebook-reader').style.display = 'none';
       $('#ebook-reader-frame').srcdoc = '';
     }
@@ -1976,10 +2866,11 @@ document.addEventListener('change', async e => {
 
   try {
     if (action === 'upload-cover' && input.files?.[0]) {
-      toast('Mengompres & mengunggah banner…');
-      const path = `covers/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-      await B.uploadFile(path, input.files[0]);
-      await B.updateDoc(B.doc('users', state.user.uid), { coverPath: path, updatedAt: new Date().toISOString() });
+      await withBusy('⏳ Mengompres & mengunggah banner…', async () => {
+        const path = `covers/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+        await B.uploadFile(path, input.files[0]);
+        await B.updateDoc(B.doc('users', state.user.uid), { coverPath: path, updatedAt: new Date().toISOString() });
+      });
       toast('Banner profil diperbarui.');
     } else if (action === 'upload-restore-json' && input.files?.[0]) {
       const text = await input.files[0].text();
@@ -1991,8 +2882,7 @@ document.addEventListener('change', async e => {
         input.value = '';
         return;
       }
-      toast('Menerapkan backup database…');
-      const res = await B.restoreBackup(parsed);
+      const res = await withBusy('⏳ Memulihkan database dari backup…', () => B.restoreBackup(parsed));
       closeModal();
       toast(`Backup diterapkan (${res.usersCount} akun, ${res.programsCount} program).`);
     }
@@ -2003,7 +2893,7 @@ document.addEventListener('change', async e => {
   }
 });
 
-// Form Submissions
+// Form Submissions dengan Indikator Proses Jelas (Poin 10)
 document.addEventListener('submit', async e => {
   const form = e.target;
   const type = form.dataset?.form;
@@ -2015,27 +2905,28 @@ document.addEventListener('submit', async e => {
   try {
     const fd = new FormData(form);
     if (type === 'save-bio') {
-      await B.updateDoc(B.doc('users', state.user.uid), { bio: String(fd.get('bio') || '').trim(), updatedAt: new Date().toISOString() });
+      await withBusy('Menyimpan bio…', () => B.updateDoc(B.doc('users', state.user.uid), { bio: String(fd.get('bio') || '').trim(), updatedAt: new Date().toISOString() }));
       closeModal();
       toast('Bio diperbarui.');
     } else if (type === 'hailink-post') {
       const text = String(fd.get('text') || '').trim();
       const file = fd.get('photo');
       const asStory = fd.get('asStory') === 'on';
-      let imagePath = '';
-      if (file && file.size > 0) {
-        toast('Mengompres foto…');
-        imagePath = `community/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-        await B.uploadFile(imagePath, file);
-      }
-      await B.createCommunityPost({
-        kind: asStory ? 'story' : 'post',
-        text,
-        imagePath,
-        authorName: state.profile?.fullTitleName || state.profile?.name || 'Anggota',
-        authorInstitution: state.profile?.institution || '',
-        authorBatch: state.profile?.batch || '',
-        authorPhotoPath: state.profile?.photoPath || ''
+      await withBusy(file && file.size > 0 ? '⏳ Mengompres & mengunggah foto…' : 'Mengirim kiriman…', async () => {
+        let imagePath = '';
+        if (file && file.size > 0) {
+          imagePath = `community/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(imagePath, file);
+        }
+        await B.createCommunityPost({
+          kind: asStory ? 'story' : 'post',
+          text,
+          imagePath,
+          authorName: state.profile?.fullTitleName || state.profile?.name || 'Anggota',
+          authorInstitution: state.profile?.institution || '',
+          authorBatch: state.profile?.batch || '',
+          authorPhotoPath: state.profile?.photoPath || ''
+        });
       });
       form.reset();
       toast(asStory ? 'Story dibagikan (aktif 24 jam).' : 'Kiriman dibagikan ke Hai Link.');
@@ -2043,15 +2934,16 @@ document.addEventListener('submit', async e => {
       const file = fd.get('photo');
       const text = String(fd.get('text') || '').trim();
       if (!file || !file.size) throw new Error('Pilih foto story terlebih dahulu.');
-      toast('Mengompres & mengunggah story…');
-      const imagePath = `community/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-      await B.uploadFile(imagePath, file);
-      await B.createCommunityPost({
-        kind: 'story',
-        text,
-        imagePath,
-        authorName: state.profile?.fullTitleName || state.profile?.name || 'Anggota',
-        authorPhotoPath: state.profile?.photoPath || ''
+      await withBusy('⏳ Mengompres & mengunggah story…', async () => {
+        const imagePath = `community/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+        await B.uploadFile(imagePath, file);
+        await B.createCommunityPost({
+          kind: 'story',
+          text,
+          imagePath,
+          authorName: state.profile?.fullTitleName || state.profile?.name || 'Anggota',
+          authorPhotoPath: state.profile?.photoPath || ''
+        });
       });
       closeModal();
       toast('Story berhasil dibagikan.');
@@ -2063,27 +2955,16 @@ document.addEventListener('submit', async e => {
         photoPath: state.profile?.photoPath || ''
       });
       form.reset();
-    } else if (type === 'admin-del-user-posts') {
-      const res = await B.deleteCommunityContent({
-        mode: 'user',
-        targetUid: String(fd.get('targetUid')),
-        onlyStories: fd.get('onlyStories') === 'on'
-      });
-      toast(`${res.deletedCount || 0} konten akun dihapus.`);
-    } else if (type === 'admin-del-batch-posts') {
-      const res = await B.deleteCommunityContent({
-        mode: 'batch',
-        batch: String(fd.get('batch')),
-        onlyStories: fd.get('onlyStories') === 'on'
-      });
-      toast(`${res.deletedCount || 0} konten angkatan dihapus.`);
     } else if (type === 'send-direct-msg') {
       const text = String(fd.get('text') || '').trim();
       const file = fd.get('photo');
       let imagePath = '';
       if (file && file.size > 0) {
-        imagePath = `community/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-        await B.uploadFile(imagePath, file);
+        imagePath = await withBusy('⏳ Mengunggah foto pesan…', async () => {
+          const p = `community/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(p, file);
+          return p;
+        });
       }
       if (!text && !imagePath) return;
       await B.sendDirectMessage({ toUid: state.activeDirectPeerUid, text, imagePath });
@@ -2091,35 +2972,39 @@ document.addEventListener('submit', async e => {
     } else if (type === 'subscribe-chat') {
       const file = fd.get('proof');
       if (!file || !file.size) throw new Error('Unggah bukti pembayaran.');
-      const path = `proofs/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-      await B.uploadFile(path, file);
-      await B.subscribeChat(path);
+      await withBusy('⏳ Mengunggah bukti pembayaran…', async () => {
+        const path = `proofs/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+        await B.uploadFile(path, file);
+        await B.subscribeChat(path);
+      });
       toast('Bukti pembayaran terkirim. Menunggu konfirmasi Admin.');
     } else if (type === 'send-sbar') {
       const threadUid = form.dataset.threadUid;
-      if (state.isAdmin) {
-        await B.addDoc(B.col(`conversations/${threadUid}/messages`), {
-          senderId: state.user.uid,
-          senderRole: 'admin',
-          kind: 'text',
-          text: String(fd.get('text') || '').trim(),
-          createdAt: B.serverTimestamp()
-        });
-      } else {
-        await B.addDoc(B.col(`conversations/${threadUid}/messages`), {
-          senderId: state.user.uid,
-          senderRole: 'peserta',
-          kind: 'sbar',
-          text: '',
-          sbar: {
-            s: String(fd.get('s') || '').trim(),
-            b: String(fd.get('b') || '').trim(),
-            a: String(fd.get('a') || '').trim(),
-            r: String(fd.get('r') || '').trim()
-          },
-          createdAt: B.serverTimestamp()
-        });
-      }
+      await withBusy('Mengirim konsultasi SBAR…', async () => {
+        if (state.isAdmin) {
+          await B.addDoc(B.col(`conversations/${threadUid}/messages`), {
+            senderId: state.user.uid,
+            senderRole: 'admin',
+            kind: 'text',
+            text: String(fd.get('text') || '').trim(),
+            createdAt: B.serverTimestamp()
+          });
+        } else {
+          await B.addDoc(B.col(`conversations/${threadUid}/messages`), {
+            senderId: state.user.uid,
+            senderRole: 'peserta',
+            kind: 'sbar',
+            text: '',
+            sbar: {
+              s: String(fd.get('s') || '').trim(),
+              b: String(fd.get('b') || '').trim(),
+              a: String(fd.get('a') || '').trim(),
+              r: String(fd.get('r') || '').trim()
+            },
+            createdAt: B.serverTimestamp()
+          });
+        }
+      });
       form.reset();
       toast('Konsultasi terkirim.');
     } else if (type === 'save-personal-idcard') {
@@ -2131,11 +3016,11 @@ document.addEventListener('submit', async e => {
         showBatch: fd.get('showBatch') === 'on',
         showBlood: fd.get('showBlood') === 'on'
       };
-      await B.updateDoc(B.doc('users', state.user.uid), {
+      await withBusy('Menyimpan pengaturan ID Card…', () => B.updateDoc(B.doc('users', state.user.uid), {
         bloodType: String(fd.get('bloodType') || '').trim(),
         idCardConfig: cfg,
         updatedAt: new Date().toISOString()
-      });
+      }));
       toast('Pengaturan ID Card disimpan.');
     } else if (type === 'save-admin-idcard-template') {
       const nextCms = Object.assign({}, state.settings, {
@@ -2148,86 +3033,306 @@ document.addEventListener('submit', async e => {
           accentColor: String(fd.get('accentColor') || '#c6a44e')
         }
       });
-      await B.setDoc(B.doc('settings', 'public'), nextCms, { merge: true });
+      await withBusy('Menyimpan template ID Card…', () => B.setDoc(B.doc('settings', 'public'), nextCms, { merge: true }));
       toast('Template ID Card global disimpan.');
     } else if (type === 'update-profile') {
-      const patch = {
-        fullTitleName: String(fd.get('fullTitleName') || '').trim(),
-        name: String(fd.get('name') || '').trim(),
-        nik: String(fd.get('nik') || '').trim(),
-        strNumber: String(fd.get('strNumber') || '').trim(),
-        birthPlace: String(fd.get('birthPlace') || '').trim(),
-        birthDate: String(fd.get('birthDate') || '').trim(),
-        phone: String(fd.get('phone') || '').trim(),
-        institution: String(fd.get('institution') || '').trim(),
-        education: String(fd.get('education') || '').trim(),
-        bloodType: String(fd.get('bloodType') || '').trim(),
-        address: String(fd.get('address') || '').trim(),
-        updatedAt: new Date().toISOString()
-      };
       const photoFile = fd.get('photoFile');
-      if (photoFile && photoFile.size > 0) {
-        toast('Mengompres & mengunggah pas foto…');
-        const pPath = `profiles/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-        await B.uploadFile(pPath, photoFile);
-        patch.photoPath = pPath;
-      }
-      await B.updateDoc(B.doc('users', state.user.uid), patch);
-      toast('Biodata berhasil disimpan.');
+      await withBusy(photoFile && photoFile.size > 0 ? '⏳ Mengompres & mengunggah pas foto 3×4…' : 'Menyimpan biodata…', async () => {
+        const patch = {
+          fullTitleName: String(fd.get('fullTitleName') || '').trim(),
+          name: String(fd.get('name') || '').trim(),
+          nik: String(fd.get('nik') || '').trim(),
+          strNumber: String(fd.get('strNumber') || '').trim(),
+          birthPlace: String(fd.get('birthPlace') || '').trim(),
+          birthDate: String(fd.get('birthDate') || '').trim(),
+          phone: String(fd.get('phone') || '').trim(),
+          institution: String(fd.get('institution') || '').trim(),
+          education: String(fd.get('education') || '').trim(),
+          bloodType: String(fd.get('bloodType') || '').trim(),
+          address: String(fd.get('address') || '').trim(),
+          updatedAt: new Date().toISOString()
+        };
+        if (photoFile && photoFile.size > 0) {
+          const pPath = `profiles/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(pPath, photoFile);
+          resolvedUrlCache.delete(pPath);
+          patch.photoPath = pPath;
+        }
+        await B.updateDoc(B.doc('users', state.user.uid), patch);
+      });
+      renderAuthNav();
+      toast('Biodata & foto profil berhasil disimpan.');
     } else if (type === 'save-cert-config') {
-      const cfg = Object.assign({}, state.settings?.certConfig || {}, {
-        orientation: String(fd.get('orientation') || 'landscape'),
-        frameStyle: String(fd.get('frameStyle') || 'classic-gold'),
-        city: String(fd.get('city') || 'Lombok Tengah').trim(),
-        institutionName: String(fd.get('institutionName') || 'HAURA INSTITUTE').trim(),
-        subtitle: String(fd.get('subtitle') || '').trim(),
-        signerName: String(fd.get('signerName') || '').trim(),
-        signerTitle: String(fd.get('signerTitle') || '').trim(),
-        leftSignerName: String(fd.get('leftSignerName') || '').trim(),
-        leftSignerTitle: String(fd.get('leftSignerTitle') || '').trim(),
-        framePrimaryColor: String(fd.get('framePrimaryColor') || '#082740'),
-        frameAccentColor: String(fd.get('frameAccentColor') || '#c6a44e'),
-        showParticipantPhoto: fd.get('showParticipantPhoto') === 'on',
-        bodyTemplate: String(fd.get('bodyTemplate') || '').trim(),
-        backCompetencies: String(fd.get('backCompetencies') || '').trim()
+      await withBusy('⏳ Menyimpan pengaturan permanen sertifikat…', async () => {
+        const prevCfg = state.settings?.certConfig || {};
+        const progId = String(fd.get('configProgramId') || '').trim();
+        const compText = String(fd.get('programCompetenciesText') || '').trim();
+        const progCompMap = Object.assign({}, prevCfg.programCompetencies || {});
+        if (progId) progCompMap[progId] = compText;
+
+        const cfg = Object.assign({}, prevCfg, {
+          orientation: String(fd.get('orientation') || 'landscape'),
+          frameStyle: String(fd.get('frameStyle') || 'classic-gold'),
+          city: String(fd.get('city') || 'Lombok Tengah').trim(),
+          institutionName: String(fd.get('institutionName') || 'HAURA INSTITUTE').trim(),
+          subtitle: String(fd.get('subtitle') || '').trim(),
+          partnerName: String(fd.get('partnerName') || '').trim(),
+          signerName: String(fd.get('signerName') || '').trim(),
+          signerTitle: String(fd.get('signerTitle') || '').trim(),
+          leftSignerName: String(fd.get('leftSignerName') || '').trim(),
+          leftSignerTitle: String(fd.get('leftSignerTitle') || '').trim(),
+          framePrimaryColor: String(fd.get('framePrimaryColor') || '#082740'),
+          frameAccentColor: String(fd.get('frameAccentColor') || '#c6a44e'),
+          showParticipantPhoto: fd.get('showParticipantPhoto') === 'on',
+          bodyTemplate: String(fd.get('bodyTemplate') || '').trim(),
+          backCompetencies: progId ? (prevCfg.backCompetencies || compText) : compText,
+          programCompetencies: progCompMap
+        });
+
+        const partnerLogoFile = fd.get('partnerLogoFile');
+        if (partnerLogoFile && partnerLogoFile.size > 0) {
+          const p = `public/partners/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(p, partnerLogoFile);
+          cfg.partnerLogoPath = p;
+        }
+        const leftSigFile = fd.get('leftSignatureFile');
+        if (leftSigFile && leftSigFile.size > 0) {
+          const p = `public/sign/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(p, leftSigFile);
+          cfg.leftSignaturePath = p;
+        }
+        const rightSigFile = fd.get('signatureFile');
+        if (rightSigFile && rightSigFile.size > 0) {
+          const p = `public/sign/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(p, rightSigFile);
+          cfg.signaturePath = p;
+        }
+        const frameFile = fd.get('frameImageFile');
+        if (frameFile && frameFile.size > 0) {
+          const p = `public/frames/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(p, frameFile);
+          cfg.frameImagePath = p;
+          cfg.frameStyle = 'custom-image';
+        }
+        await B.saveCertConfig(cfg);
       });
-      await B.saveCertConfig(cfg);
-      toast('Pengaturan sertifikat disimpan.');
+      toast('Pengaturan permanen sertifikat & kompetensi pelatihan disimpan.');
+    } else if (type === 'issue-certificate') {
+      const uid = String(fd.get('userId') || '').trim();
+      const pid = String(fd.get('programId') || '').trim();
+      const usr = state.users.find(u => u.id === uid);
+      const prog = state.programs.find(p => p.id === pid);
+      if (!usr || !prog) throw new Error('Pilih peserta dan pelatihan terlebih dahulu.');
+      const scoreRaw = String(fd.get('score') || '').trim();
+      const scoreVal = scoreRaw !== '' ? Number(scoreRaw) : null;
+
+      await withBusy('⏳ Menerbitkan sertifikat 2 lembar…', () => B.addDoc(B.col('certificates'), {
+        userId: uid,
+        programId: pid,
+        programTitle: prog.title,
+        title: prog.title,
+        recipientName: usr.fullTitleName || usr.name,
+        photoPath: usr.photoPath || '',
+        serial: String(fd.get('serial') || '').trim(),
+        score: scoreVal,
+        predicate: String(fd.get('predicate') || '').trim(),
+        competencies: String(fd.get('competencies') || '').trim(),
+        orientation: state.settings?.certConfig?.orientation || 'landscape',
+        imagePath: '',
+        issuedAt: new Date().toISOString(),
+        createdAt: B.serverTimestamp()
+      }));
+      toast(`Sertifikat 2 lembar berhasil diterbitkan untuk ${usr.fullTitleName || usr.name}.`);
+    } else if (type === 'edit-certificate') {
+      const scoreRaw = String(fd.get('score') || '').trim();
+      await withBusy('Menyimpan perubahan sertifikat…', () => B.updateDoc(B.doc('certificates', form.dataset.id), {
+        recipientName: String(fd.get('recipientName') || '').trim(),
+        score: scoreRaw !== '' ? Number(scoreRaw) : null,
+        predicate: String(fd.get('predicate') || '').trim(),
+        serial: String(fd.get('serial') || '').trim(),
+        competencies: String(fd.get('competencies') || '').trim(),
+        updatedAt: new Date().toISOString()
+      }));
+      closeModal();
+      toast('Nilai & data sertifikat berhasil diperbarui.');
+    } else if (type === 'admin-bulk-batch') {
+      const batch = String(fd.get('batch') || '').trim();
+      const programId = String(fd.get('programId') || '').trim();
+      const amount = Number(fd.get('amount') || 0);
+      const markAsPaidFull = fd.get('markAsPaidFull') === 'on';
+      const userIds = fd.getAll('selectedUids').map(String);
+      const res = await withBusy('⏳ Memproses pendaftaran & keuangan kolektif angkatan…', () => B.bulkEnrollBatch({
+        batch,
+        programId,
+        amount,
+        markAsPaidFull,
+        userIds
+      }));
+      toast(`Berhasil memproses ${res.enrolledCount || userIds.length} peserta pada ${batch}.`);
+    } else if (type === 'admin-cash-payment') {
+      const res = await withBusy('Mencatat pembayaran & membuat kuitansi…', () => B.recordCashPayment({
+        userId: String(fd.get('userId')),
+        programId: String(fd.get('programId')),
+        amount: Number(fd.get('amount') || 0),
+        markAsPaidFull: fd.get('markAsPaidFull') === 'on'
+      }));
+      toast(`Pembayaran dicatat · No. Kuitansi: ${res.receiptNumber}`);
+    } else if (type === 'add-master-batch') {
+      const name = String(fd.get('batchName') || '').trim();
+      const note = String(fd.get('batchNote') || '').trim();
+      if (!name) return;
+      const current = Array.isArray(state.settings?.batches) ? [...state.settings.batches] : [];
+      if (!current.some(x => (typeof x === 'string' ? x : x.name).toLowerCase() === name.toLowerCase())) {
+        current.push({ name, note });
+        await withBusy('Menyimpan Master Angkatan…', () => B.setDoc(B.doc('settings', 'public'), { batches: current }, { merge: true }));
+      }
+      form.reset();
+      toast(`Angkatan "${name}" ditambahkan ke daftar dropdown.`);
+    } else if (type === 'create-ebook') {
+      const title = String(fd.get('title') || '').trim();
+      const description = String(fd.get('description') || '').trim();
+      const mode = String(fd.get('inputMode') || 'text');
+      const initTarget = String(fd.get('initialTarget') || 'all');
+      const batch = String(fd.get('batch') || '').trim();
+
+      await withBusy('⏳ Menyimpan & mengunggah buku digital…', async () => {
+        let kind = 'html';
+        let htmlPath = '';
+        let url = '';
+
+        if (mode === 'text') {
+          const bookText = String(fd.get('bookText') || '').trim();
+          if (!bookText) throw new Error('Isi teks buku tidak boleh kosong.');
+          const htmlStr = wrapTextAsDigitalBookHtml(title, bookText);
+          htmlPath = `ebooks/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadHtmlFile(htmlPath, htmlStr);
+        } else if (mode === 'html') {
+          const f = fd.get('htmlFile');
+          if (!f || !f.size) throw new Error('Pilih file HTML terlebih dahulu.');
+          const htmlStr = await f.text();
+          htmlPath = `ebooks/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadHtmlFile(htmlPath, htmlStr);
+        } else {
+          kind = 'link';
+          url = String(fd.get('url') || '').trim();
+          if (!/^https:\/\//.test(url)) throw new Error('Tautan modul wajib diawali https://');
+        }
+
+        const targets = initTarget === 'batch'
+          ? state.users.filter(u => u.status === 'approved' && String(u.batch || '').trim() === batch).map(u => u.id)
+          : ['all'];
+
+        if (!targets.length) throw new Error('Tidak ada peserta aktif pada angkatan yang dipilih.');
+
+        for (const uid of targets) {
+          await B.addDoc(B.col('ebooks'), {
+            title,
+            description,
+            kind,
+            htmlPath,
+            url,
+            userId: uid,
+            createdAt: B.serverTimestamp()
+          });
+        }
+      });
+      form.reset();
+      toast('Modul buku digital berhasil disimpan & didistribusikan.');
+    } else if (type === 'distribute-ebook-group') {
+      const groupKey = String(fd.get('groupKey') || '');
+      const sample = state.ebooks.find(b => `${b.title}__${b.htmlPath || b.url || ''}` === groupKey);
+      if (!sample) throw new Error('Pilih judul modul terlebih dahulu.');
+      const targetType = String(fd.get('targetType') || 'batch');
+      let targetUids = [];
+
+      if (targetType === 'all') {
+        targetUids = ['all'];
+      } else if (targetType === 'batch') {
+        const bName = String(fd.get('batch') || '').trim();
+        targetUids = state.users.filter(u => u.status === 'approved' && String(u.batch || '').trim() === bName).map(u => u.id);
+      } else if (targetType === 'program') {
+        const pid = String(fd.get('programId') || '').trim();
+        targetUids = state.enrollments.filter(e => e.programId === pid).map(e => e.userId);
+      }
+
+      if (!targetUids.length) throw new Error('Tidak ada peserta ditemukan pada target yang dipilih.');
+
+      await withBusy(`⏳ Membagikan modul ke ${targetUids.length} target…`, async () => {
+        for (const uid of targetUids) {
+          const exists = state.ebooks.some(b => `${b.title}__${b.htmlPath || b.url || ''}` === groupKey && b.userId === uid);
+          if (!exists) {
+            await B.addDoc(B.col('ebooks'), {
+              title: sample.title,
+              description: sample.description || '',
+              kind: sample.kind || 'html',
+              htmlPath: sample.htmlPath || '',
+              url: sample.url || '',
+              userId: uid,
+              createdAt: B.serverTimestamp()
+            });
+          }
+        }
+      });
+      toast('Akses modul berhasil dibagikan.');
+    } else if (type === 'create-alkes') {
+      const imgFile = fd.get('imageFile');
+      await withBusy(imgFile && imgFile.size > 0 ? '⏳ Mengompres & mengunggah foto alkes…' : 'Menyimpan produk katalog…', async () => {
+        let imagePath = '';
+        if (imgFile && imgFile.size > 0) {
+          imagePath = `public/alkes/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(imagePath, imgFile);
+        }
+        await B.addDoc(B.col('alkes'), {
+          name: String(fd.get('name') || '').trim(),
+          price: Number(fd.get('price') || 0),
+          unit: String(fd.get('unit') || 'Unit').trim(),
+          kind: String(fd.get('kind') || 'alkes'),
+          estimate: String(fd.get('estimate') || 'Pre-Order (PO)').trim(),
+          description: String(fd.get('description') || '').trim(),
+          imagePath,
+          published: true,
+          archived: false,
+          createdAt: B.serverTimestamp()
+        });
+      });
+      form.reset();
+      toast('Produk alkes berhasil ditambahkan ke katalog.');
     } else if (type === 'save-cms-settings') {
-      const next = Object.assign({}, state.settings, {
-        logoText: String(fd.get('logoText') || 'HAURA').trim(),
-        welcomeTitle: String(fd.get('welcomeTitle') || '').trim(),
-        welcomeText: String(fd.get('welcomeText') || '').trim(),
-        chatFee: Number(fd.get('chatFee') || 50000),
-        chatDurationLabel: String(fd.get('chatDurationLabel') || '30 Hari').trim(),
-        videoUrl: String(fd.get('videoUrl') || '').trim(),
-        paymentInfo: String(fd.get('paymentInfo') || '').trim()
-      });
       const vFile = fd.get('videoFile');
-      if (vFile && vFile.size > 0) {
-        toast('Mengunggah video beranda…');
-        const vPath = `public/videos/${crypto.randomUUID().slice(0, 12)}`;
-        await B.uploadFile(vPath, vFile);
-        next.videoPath = vPath;
-      }
       const qFile = fd.get('qrisFile');
-      if (qFile && qFile.size > 0) {
-        const qPath = `public/qris/${crypto.randomUUID().slice(0, 12)}`;
-        await B.uploadFile(qPath, qFile);
-        next.qrisPath = qPath;
-      }
-      await B.setDoc(B.doc('settings', 'public'), next, { merge: true });
+      await withBusy('⏳ Menyimpan pengaturan portal…', async () => {
+        const next = Object.assign({}, state.settings, {
+          logoText: String(fd.get('logoText') || 'HAURA').trim(),
+          welcomeTitle: String(fd.get('welcomeTitle') || '').trim(),
+          welcomeText: String(fd.get('welcomeText') || '').trim(),
+          chatFee: Number(fd.get('chatFee') || 50000),
+          chatDurationLabel: String(fd.get('chatDurationLabel') || '30 Hari').trim(),
+          videoUrl: String(fd.get('videoUrl') || '').trim(),
+          paymentInfo: String(fd.get('paymentInfo') || '').trim()
+        });
+        if (vFile && vFile.size > 0) {
+          const vPath = `public/videos/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(vPath, vFile);
+          next.videoPath = vPath;
+        }
+        if (qFile && qFile.size > 0) {
+          const qPath = `public/qris/${crypto.randomUUID().slice(0, 12)}`;
+          await B.uploadFile(qPath, qFile);
+          next.qrisPath = qPath;
+        }
+        await B.setDoc(B.doc('settings', 'public'), next, { merge: true });
+      });
       toast('Pengaturan portal disimpan.');
     } else if (type === 'admin-update-user') {
-      await B.updateDoc(B.doc('users', form.dataset.uid), {
+      await withBusy('Menyimpan perubahan akun…', () => B.updateDoc(B.doc('users', form.dataset.uid), {
         status: String(fd.get('status') || 'approved'),
         batch: String(fd.get('batch') || '').trim(),
         chatAccess: fd.get('chatAccess') === 'on'
-      });
+      }));
       closeModal();
-      toast('Data peserta diperbarui.');
+      toast('Data peserta & angkatan diperbarui.');
     } else if (type === 'create-program') {
-      await B.addDoc(B.col('programs'), {
+      await withBusy('Menyimpan program…', () => B.addDoc(B.col('programs'), {
         title: String(fd.get('title') || '').trim(),
         description: String(fd.get('description') || '').trim(),
         totalFee: Number(fd.get('totalFee') || 0),
@@ -2235,20 +3340,24 @@ document.addEventListener('submit', async e => {
         published: true,
         archived: false,
         createdAt: B.serverTimestamp()
-      });
+      }));
       form.reset();
       toast('Program ditambahkan.');
     } else if (type === 'paid-enroll') {
       const file = fd.get('proof');
-      const pPath = `proofs/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-      await B.uploadFile(pPath, file);
-      await B.paidEnroll(form.dataset.programId, Number(fd.get('amount') || 0), pPath);
+      await withBusy('⏳ Mengunggah bukti & mendaftar program…', async () => {
+        const pPath = `proofs/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+        await B.uploadFile(pPath, file);
+        await B.paidEnroll(form.dataset.programId, Number(fd.get('amount') || 0), pPath);
+      });
       toast('Pendaftaran program terkirim.');
     } else if (type === 'submit-installment') {
       const file = fd.get('proof');
-      const pPath = `proofs/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-      await B.uploadFile(pPath, file);
-      await B.submitPayment(form.dataset.id, Number(fd.get('amount') || 0), pPath);
+      await withBusy('⏳ Mengunggah bukti pelunasan…', async () => {
+        const pPath = `proofs/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+        await B.uploadFile(pPath, file);
+        await B.submitPayment(form.dataset.id, Number(fd.get('amount') || 0), pPath);
+      });
       toast('Bukti pelunasan terkirim.');
     } else if (type === 'submit-exam-answers') {
       const answers = {};
@@ -2256,26 +3365,20 @@ document.addEventListener('submit', async e => {
         const val = fd.get(`q_${q.id}`);
         if (val !== null) answers[q.id] = Number(val);
       });
-      const sub = await B.submitEvaluation(form.dataset.id, answers);
+      const sub = await withBusy('Mengirim jawaban evaluasi…', () => B.submitEvaluation(form.dataset.id, answers));
       state.activeExam = null;
       state.examAnswers = {};
       renderPortal();
       toast(`Evaluasi selesai · Nilai: ${sub.score} (${sub.predicate})`);
     } else if (type === 'submit-alkes-order') {
       const file = fd.get('proof');
-      const pPath = `proofs/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
-      await B.uploadFile(pPath, file);
-      await B.orderAlkes([{ alkesId: form.dataset.id, qty: Number(fd.get('qty') || 1) }], String(fd.get('shippingNote') || ''), pPath);
-      closeModal();
-      toast('Pesanan terkirim.');
-    } else if (type === 'admin-cash-payment') {
-      const res = await B.recordCashPayment({
-        userId: String(fd.get('userId')),
-        programId: String(fd.get('programId')),
-        amount: Number(fd.get('amount') || 0),
-        markAsPaidFull: fd.get('markAsPaidFull') === 'on'
+      await withBusy('⏳ Mengunggah bukti & mengirim PO…', async () => {
+        const pPath = `proofs/${state.user.uid}/${crypto.randomUUID().slice(0, 12)}`;
+        await B.uploadFile(pPath, file);
+        await B.orderAlkes([{ alkesId: form.dataset.id, qty: Number(fd.get('qty') || 1) }], String(fd.get('shippingNote') || ''), pPath);
       });
-      toast(`Pembayaran dicatat · No. Kuitansi: ${res.receiptNumber}`);
+      closeModal();
+      toast('Pesanan / PO berhasil dikirim.');
     } else if (type === 'verify-cert') {
       const serial = String(fd.get('serial') || '').trim().toUpperCase();
       const idx = state.settings?.certIndex || {};
@@ -2284,16 +3387,16 @@ document.addEventListener('submit', async e => {
         ? `<div class="card" style="background:#f0fdf4;border-color:#86efac"><b>Sertifikat Sah</b><br>Nama: ${esc(found.recipientName)}<br>Program: ${esc(found.programTitle)}</div>`
         : `<div class="status rejected">Nomor sertifikat tidak ditemukan.</div>`;
     } else if (type === 'verify-receipt') {
-      const res = await B.verifyReceipt(String(fd.get('receiptNumber') || ''));
+      const res = await withBusy('Memeriksa kuitansi…', () => B.verifyReceipt(String(fd.get('receiptNumber') || '')));
       $('#verify-receipt-result').innerHTML = res?.valid
         ? `<div class="card" style="background:#f0fdf4;border-color:#86efac"><b>Kuitansi Sah</b><br>Nama: ${esc(res.receipt.participantName)}<br>Nominal: ${money(res.receipt.amount)}</div>`
         : `<div class="status rejected">Nomor kuitansi tidak ditemukan.</div>`;
     } else if (type === 'submit-donation') {
-      await B.donate({
+      await withBusy('Mencatat donasi…', () => B.donate({
         donorName: String(fd.get('donorName') || 'Hamba Allah'),
         amount: Number(fd.get('amount') || 0),
         note: String(fd.get('note') || '')
-      });
+      }));
       closeModal();
       toast('Terima kasih. Donasi Anda tercatat.');
     }
