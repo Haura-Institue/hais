@@ -367,7 +367,7 @@ function openAccountModal(mode = 'login') {
             </div>
           ` : ''}
           <form id="haura-native-acc-form">
-           ${curMode === 'register' ? `
+            ${curMode === 'register' ? `
               <div class="field"><label>Nama Lengkap & Gelar (untuk Sertifikat)</label><input name="fullName" placeholder="Ns. Nama Lengkap, S.Kep." required></div>
               <div class="field"><label>Nomor HP / WhatsApp (untuk Kontak & Info)</label><input name="phone" type="tel" placeholder="081234567890" required></div>
               <div class="field"><label>Institusi / Kampus / Rumah Sakit</label><input name="institution" placeholder="Contoh: UNIQHBA Bagu / RSUD Provinsi NTB" required></div>
@@ -407,7 +407,7 @@ function openAccountModal(mode = 'login') {
         btn.textContent = 'Menghubungkan ke server…';
         errBox.style.display = 'none';
         try {
-         const payload = {
+          const payload = {
             mode: curMode,
             fullName: fd.get('fullName') || '',
             phone: fd.get('phone') || '',
