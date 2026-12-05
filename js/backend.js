@@ -337,63 +337,116 @@ function flushBatchFiles() {
 
 function openAccountModal(mode = 'login') {
   if (!bridge.configured) {
-    throw new Error('Isi js/drive-config.js dengan URL Web App Google Apps Script (/exec).');
+    throw new Error('URL Web App Google Apps Script belum diisi di js/drive-config.js.');
   }
   if (activeAccountFrame) {
     activeAccountFrame.remove();
     activeAccountFrame = null;
   }
-  return new Promise((resolve) => {
-    const channel = crypto.randomUUID();
-    const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:10020;background:rgba(8,39,64,.62);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px';
-    const box = document.createElement('div');
-    box.style.cssText = 'background:#fff;border-radius:16px;width:100%;max-width:440px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.35)';
-    const topBar = document.createElement('div');
-    topBar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#082740;color:#fff';
-    topBar.innerHTML = `<strong style="font-size:14px">${mode === 'register' ? 'Daftar Akun' : mode === 'change' ? 'Ganti Password' : 'Masuk Portal'}</strong><button type="button" aria-label="Tutup" style="background:none;border:0;color:#fff;font-size:22px;cursor:pointer;line-height:1">×</button>`;
-    const iframe = document.createElement('iframe');
-    iframe.title = 'Akun Haura Institute';
-    iframe.style.cssText = 'width:100%;height:445px;border:0;display:block;background:#fff';
-    iframe.src = `${driveConfig.webAppUrl}?view=account&mode=${encodeURIComponent(mode)}&channel=${encodeURIComponent(channel)}&parentOrigin=${encodeURIComponent(location.origin)}`;
+  const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-    const cleanup = () => {
-      window.removeEventListener('message', onMsg);
-      overlay.remove();
-      activeAccountFrame = null;
+  return new Promise((resolve) => {
+    let curMode = mode;
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:10020;background:rgba(8,39,64,.65);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#fff;border-radius:16px;width:100%;max-width:440px;max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.35);color:#123044';
+
+    const renderForm = () => {
+      const titleText = curMode === 'register' ? 'Daftar Akun Baru' : curMode === 'change' ? 'Ganti Password' : 'Masuk Portal';
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#082740;color:#fff;position:sticky;top:0">
+          <strong style="font-size:15px">${escHtml(titleText)}</strong>
+          <button type="button" id="haura-acc-close" aria-label="Tutup" style="background:none;border:0;color:#fff;font-size:22px;cursor:pointer;line-height:1">×</button>
+        </div>
+        <div style="padding:18px">
+          ${curMode !== 'change' ? `
+            <div style="display:flex;gap:6px;margin-bottom:14px">
+              <button type="button" id="haura-tab-login" style="flex:1;padding:9px;border-radius:9px;border:1px solid #cbd5e1;font-weight:700;cursor:pointer;background:${curMode === 'login' ? '#082740' : '#f8fafc'};color:${curMode === 'login' ? '#fff' : '#123044'}">Masuk</button>
+              <button type="button" id="haura-tab-reg" style="flex:1;padding:9px;border-radius:9px;border:1px solid #cbd5e1;font-weight:700;cursor:pointer;background:${curMode === 'register' ? '#082740' : '#f8fafc'};color:${curMode === 'register' ? '#fff' : '#123044'}">Daftar Baru</button>
+            </div>
+          ` : ''}
+          <form id="haura-native-acc-form">
+            ${curMode === 'register' ? `
+              <div class="field"><label>Nama Lengkap & Gelar (untuk Sertifikat)</label><input name="fullName" placeholder="Ns. Nama Lengkap, S.Kep." required></div>
+              <div class="field"><label>Institusi / Kampus / Rumah Sakit</label><input name="institution" placeholder="Contoh: UNIQHBA Bagu / RSUD Provinsi NTB" required></div>
+              <div class="field"><label>Angkatan / Batch</label><input name="batch" placeholder="Umum / Gelombang 1"></div>
+            ` : ''}
+            ${curMode !== 'change' ? `
+              <div class="field"><label>Email</label><input name="email" type="email" placeholder="nama@email.com" required></div>
+              <div class="field"><label>Password</label><input name="password" type="password" placeholder="Minimal 6 karakter" required></div>
+            ` : `
+              <div class="field"><label>Password Lama</label><input name="oldPass" type="password" required></div>
+              <div class="field"><label>Password Baru</label><input name="newPass" type="password" minlength="6" required></div>
+            `}
+            <div id="haura-acc-err" style="display:none;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:9px 11px;border-radius:9px;font-size:13px;margin-bottom:10px;font-weight:600"></div>
+            <button type="submit" id="haura-acc-submit" class="button green" style="width:100%">
+              ${curMode === 'register' ? 'Buat Akun & Masuk' : curMode === 'change' ? 'Simpan Password Baru' : 'Masuk Sekarang'}
+            </button>
+          </form>
+        </div>
+      `;
+
+      box.querySelector('#haura-acc-close').onclick = () => {
+        overlay.remove();
+        activeAccountFrame = null;
+        resolve(null);
+      };
+      const tLogin = box.querySelector('#haura-tab-login');
+      const tReg = box.querySelector('#haura-tab-reg');
+      if (tLogin) tLogin.onclick = () => { curMode = 'login'; renderForm(); };
+      if (tReg) tReg.onclick = () => { curMode = 'register'; renderForm(); };
+
+      box.querySelector('#haura-native-acc-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = box.querySelector('#haura-acc-submit');
+        const errBox = box.querySelector('#haura-acc-err');
+        btn.disabled = true;
+        btn.textContent = 'Menghubungkan ke server…';
+        errBox.style.display = 'none';
+        try {
+          const payload = {
+            mode: curMode,
+            fullName: fd.get('fullName') || '',
+            institution: fd.get('institution') || '',
+            batch: fd.get('batch') || '',
+            email: fd.get('email') || '',
+            password: fd.get('password') || '',
+            oldPass: fd.get('oldPass') || '',
+            newPass: fd.get('newPass') || ''
+          };
+          const res = await bridge.call('accountAction', payload);
+          if (res?.token) {
+            saveSession({ token: res.token, user: res.user });
+            overlay.remove();
+            activeAccountFrame = null;
+            refreshSnapshot(true).catch(() => {});
+            pingPresence().catch(() => {});
+            resolve(res);
+          } else {
+            throw new Error('Gagal memproses akun.');
+          }
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = curMode === 'register' ? 'Buat Akun & Masuk' : curMode === 'change' ? 'Simpan Password Baru' : 'Masuk Sekarang';
+          errBox.textContent = String(err?.message || err || 'Terjadi kesalahan.');
+          errBox.style.display = 'block';
+        }
+      };
     };
-    topBar.querySelector('button').onclick = () => {
-      cleanup();
-      resolve(null);
-    };
+
     overlay.onclick = e => {
       if (e.target === overlay) {
-        cleanup();
+        overlay.remove();
+        activeAccountFrame = null;
         resolve(null);
       }
     };
-
-    const onMsg = event => {
-      const d = event.data;
-      if (!d || d.channel !== channel) return;
-      if (d.type === 'haura-account-ready' && session?.token) {
-        try {
-          iframe.contentWindow.postMessage({ type: 'haura-account-session', channel, token: session.token }, event.origin);
-        } catch {}
-      }
-      if (d.type === 'haura-account-done' && d.data?.token) {
-        saveSession({ token: d.data.token, user: d.data.user });
-        cleanup();
-        refreshSnapshot(true).catch(() => {});
-        pingPresence().catch(() => {});
-        resolve(d.data);
-      }
-    };
-    window.addEventListener('message', onMsg);
-    box.append(topBar, iframe);
     overlay.append(box);
     document.body.append(overlay);
     activeAccountFrame = overlay;
+    renderForm();
   });
 }
 
