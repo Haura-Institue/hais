@@ -41,6 +41,12 @@ const state = {
   recapProgramFilter: 'ALL',
   bannerIndex: 0,
   activeEbook: null,
+  socialPanelOpen: false,
+  socialPlatform: 'facebook',
+  socialCustomUrl: '',
+  waQuickPhone: '',
+  waQuickName: '',
+  waQuickText: '',
   tts: {
     playing: false,
     paused: false,
@@ -81,11 +87,61 @@ function initials(name) {
   return (parts[0]?.[0] || 'H').toUpperCase() + (parts[1]?.[0] || '').toUpperCase();
 }
 
-function formatWaUrl(phone, text = '') {
+function normalizeWaPhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return '';
-  const intl = digits.startsWith('0') ? '62' + digits.slice(1) : (digits.startsWith('62') ? digits : '62' + digits);
-  return `https://wa.me/${intl}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+  return digits.startsWith('0') ? '62' + digits.slice(1) : (digits.startsWith('62') ? digits : '62' + digits);
+}
+
+function formatWaUrl(phone, text = '') {
+  const intl = normalizeWaPhone(phone);
+  if (!intl) return '';
+  return `https://api.whatsapp.com/send?phone=${intl}${text ? `&text=${encodeURIComponent(text)}` : ''}`;
+}
+
+function resolveSocialEmbedUrl(platform, customUrl = '') {
+  const s = state.settings || {};
+  const rawInput = String(customUrl || '').trim();
+
+  if (platform === 'facebook') {
+    const target = rawInput || String(s.facebookUrl || 'https://www.facebook.com/facebook').trim();
+    if (target.includes('facebook.com/plugins/')) return target;
+    return `https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(target)}&tabs=timeline&width=800&height=640&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=true`;
+  }
+
+  if (platform === 'instagram') {
+    const target = rawInput || String(s.instagramUrl || 'https://www.instagram.com/instagram').trim();
+    const m = target.match(/instagram\.com\/([^?#]+)/i);
+    if (m && m[1]) {
+      const cleanPath = m[1].replace(/\/+$/, '');
+      if (cleanPath.endsWith('/embed')) return `https://www.instagram.com/${cleanPath}`;
+      return `https://www.instagram.com/${cleanPath}/embed`;
+    }
+    return 'https://www.instagram.com/instagram/embed';
+  }
+
+  if (platform === 'whatsapp') {
+    return 'https://web.whatsapp.com';
+  }
+
+  if (platform === 'youtube') {
+    const target = rawInput || String(s.heroYoutubeUrl || s.youtubeUrl || 'https://www.youtube.com').trim();
+    const ytMatch = target.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([A-Za-z0-9_-]{6,})/);
+    if (ytMatch) return `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?rel=0`;
+    return target;
+  }
+
+  if (platform === 'tiktok') {
+    const target = rawInput || String(s.tiktokUrl || 'https://www.tiktok.com').trim();
+    const vidMatch = target.match(/tiktok\.com\/@[^/]+\/video\/(\d+)/i);
+    if (vidMatch) return `https://www.tiktok.com/embed/v2/${vidMatch[1]}`;
+    return target;
+  }
+
+  if (rawInput) {
+    return /^https?:\/\//i.test(rawInput) ? rawInput : `https://${rawInput}`;
+  }
+  return 'https://www.facebook.com/plugins/page.php?href=https%3A%2F%2Fwww.facebook.com%2Ffacebook&tabs=timeline&width=800&height=640&adapt_container_width=true';
 }
 
 function getUniqueBatches() {
@@ -197,10 +253,7 @@ function closeModal() {
 function openHtmlWindow(html) {
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const w = window.open(url, '_blank');
-  if (!w) {
-    openModal('Pratinjau Dokumen', `<iframe src="${url}" style="width:100%;height:70vh;border:0;border-radius:8px"></iframe>`);
-  }
+  openModal('Pratinjau Dokumen', `<iframe src="${url}" style="width:100%;height:72vh;border:0;border-radius:8px;background:#fff"></iframe>`);
 }
 
 function makeQrSvg(text, size = 84) {
@@ -325,7 +378,6 @@ function renderLanding() {
   if (s.heroTitle && $('#hero-title')) $('#hero-title').innerHTML = esc(s.heroTitle);
   if (s.heroDescription && $('#hero-description')) $('#hero-description').textContent = s.heroDescription;
 
-  // Hero media (YouTube / Google Drive / Video Upload / Logo)
   const heroLogo = $('#hero-logo');
   const heroVideo = $('#hero-video');
   const heroIframe = $('#hero-iframe');
@@ -381,7 +433,6 @@ function renderLanding() {
     if (heroIframe) heroIframe.hidden = true;
   }
 
-  // Banner slider
   const banners = Array.isArray(s.banners) ? s.banners.filter(b => b && (b.imagePath || b.title)) : [];
   const slider = $('#top-banner-slider');
   if (slider) {
@@ -408,7 +459,6 @@ function renderLanding() {
     }
   }
 
-  // Public Programs
   const progBox = $('#public-programs');
   if (progBox) {
     const activeProgs = state.programs.filter(p => p.active !== false);
@@ -441,7 +491,6 @@ function renderLanding() {
     }
   }
 
-  // Public News
   const newsBox = $('#public-news');
   if (newsBox) {
     if (!state.news.length) {
@@ -459,7 +508,6 @@ function renderLanding() {
     }
   }
 
-  // Public Charity
   const charityBox = $('#public-charity');
   if (charityBox) {
     const recap = HauraFinance.calculateCharityRecap(state.charityDonations, s.charityConfig);
@@ -487,6 +535,7 @@ function renderLanding() {
   }
 }
 
+/* ================= FULL-BLEED COVER BANNER (TANPA AREA PUTIH DI BAWAH) ================= */
 function renderPortalHeader() {
   const head = $('#portal-heading');
   if (!head || !state.authUser) return;
@@ -496,36 +545,38 @@ function renderPortalHeader() {
   const gate = HauraFinance.checkSubscriptionGate(p, state.settings, B.serverNow(), state.isAdmin);
 
   head.innerHTML = `
-    <div class="hailink-profile-card">
-      <div class="hailink-cover" ${p.coverPath ? `data-file-path="${esc(p.coverPath)}"` : ''}>
-        <div class="hailink-cover-actions">
-          <button type="button" class="button small light" data-action="upload-cover-trigger">📷 Ubah Sampul</button>
-        </div>
+    <div class="hailink-profile-card" style="position:relative;overflow:hidden;border-radius:16px;min-height:192px;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,#082740 0%,#0c4a6e 55%,#087b4b 100%);box-shadow:0 10px 26px rgba(8,39,64,.16);border:1px solid rgba(255,255,255,.16);margin-bottom:14px">
+      ${p.coverPath
+        ? `<img data-file-path="${esc(p.coverPath)}" alt="Sampul Profil" hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;z-index:0">`
+        : ''}
+      <div aria-hidden="true" style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,39,64,.10) 0%,rgba(8,39,64,.42) 48%,rgba(8,39,64,.88) 100%);z-index:1;pointer-events:none"></div>
+
+      <div style="position:relative;z-index:2;display:flex;justify-content:flex-end;padding:12px 14px 0">
+        <button type="button" class="button small light" data-action="upload-cover-trigger" style="background:rgba(255,255,255,.9);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.65);color:#082740;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,.18)">
+          📷 Ubah Sampul
+        </button>
       </div>
-      <div class="hailink-profile-body">
-        <div class="hailink-avatar-group">
+
+      <div style="position:relative;z-index:2;padding:28px 16px 14px;display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:12px">
+        <div class="hailink-avatar-group" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
           ${p.photoPath
-            ? `<img class="hailink-avatar" data-file-path="${esc(p.photoPath)}" src="./assets/logo.png" alt="${esc(name)}">`
-            : `<div class="hailink-avatar">${esc(initials(name))}</div>`}
-          <div style="padding-bottom:2px">
-            <h2 style="margin:0;font-size:19px;color:#082740">${esc(name)}</h2>
-            <div style="font-size:13px;color:#526878">
-              ${esc(p.institution || 'Institusi / Fasilitas Kesehatan')} · Angkatan <b>${esc(p.batch || 'Umum')}</b> · ID: <code>${esc(p.memberCode || state.authUser.uid.slice(0, 8).toUpperCase())}</code>
+            ? `<img class="hailink-avatar" data-file-path="${esc(p.photoPath)}" src="./assets/logo.png" alt="${esc(name)}" style="margin:0;width:72px;height:72px;border-radius:50%;object-fit:cover;border:3px solid #fff;box-shadow:0 4px 14px rgba(0,0,0,.32);flex-shrink:0;background:#082740">`
+            : `<div class="hailink-avatar" style="margin:0;width:72px;height:72px;border-radius:50%;border:3px solid #fff;box-shadow:0 4px 14px rgba(0,0,0,.32);flex-shrink:0;background:#082740;color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800">${esc(initials(name))}</div>`}
+          <div style="min-width:0">
+            <h2 style="margin:0;font-size:19.5px;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.55)">${esc(name)}</h2>
+            <div style="font-size:13px;color:rgba(255,255,255,.92);text-shadow:0 1px 3px rgba(0,0,0,.45);margin-top:2px">
+              ${esc(p.institution || 'Haura Institute')} · Angkatan <b>${esc(p.batch || 'Umum')}</b> · ID: <code style="background:rgba(255,255,255,.18);color:#fff;padding:1px 6px;border-radius:5px">${esc(p.memberCode || state.authUser.uid.slice(0, 8).toUpperCase())}</code>
             </div>
-            <div class="actions" style="margin-top:6px">
-              <span class="status ${p.status === 'approved' || state.isAdmin ? 'approved' : 'pending'}">
+            <div class="actions" style="margin-top:7px">
+              <span class="status ${p.status === 'approved' || state.isAdmin ? 'approved' : 'pending'}" style="box-shadow:0 2px 6px rgba(0,0,0,.2)">
                 ${state.isAdmin ? 'Administrator Utama' : (p.status === 'approved' ? 'Akun Terverifikasi' : 'Menunggu Persetujuan Admin')}
               </span>
-              <span class="pill" style="background:${sbarActive ? '#dcfce7;color:#166534' : '#f1f5f9;color:#64748b'}">
+              <span class="pill" style="background:${sbarActive ? '#dcfce7;color:#166534' : 'rgba(255,255,255,.88);color:#334155'};box-shadow:0 2px 6px rgba(0,0,0,.2)">
                 ${sbarActive ? '🩺 Konsultasi SBAR Aktif' : '🔒 Konsultasi SBAR Terkunci'}
               </span>
-              ${gate.daysLeft ? `<span class="pill">⏳ Akses Portal: ${gate.daysLeft} hari tersisa</span>` : ''}
+              ${gate.daysLeft ? `<span class="pill" style="background:rgba(255,255,255,.9);color:#082740">⏳ Akses Portal: ${gate.daysLeft} hari tersisa</span>` : ''}
             </div>
           </div>
-        </div>
-        <div class="actions">
-          <button type="button" class="button small light" data-action="upload-avatar-trigger">📷 Foto</button>
-          <button type="button" class="button small navy" data-action="edit-profile">✏️ Lengkapi Profil</button>
         </div>
       </div>
     </div>
@@ -658,6 +709,88 @@ function renderTabPelatihan() {
   return html;
 }
 
+/* ================= IN-APP INTEGRATED SOCIAL WORKSPACE (TANPA TAB BARU) ================= */
+function renderInAppSocialWorkspace() {
+  if (!state.socialPanelOpen) return '';
+  const platform = state.socialPlatform || 'facebook';
+  const embedUrl = resolveSocialEmbedUrl(platform, state.socialCustomUrl);
+  const allFriends = state.users.filter(u => u.id !== state.authUser?.uid && u.phone);
+
+  const platformMeta = {
+    facebook: { title: 'Facebook Terintegrasi', badge: '📘 Facebook', color: '#1877f2' },
+    whatsapp: { title: 'WhatsApp Web & Pesan Cepat', badge: '💬 WhatsApp', color: '#16a34a' },
+    instagram: { title: 'Instagram Terintegrasi', badge: '📸 Instagram', color: '#db2777' },
+    youtube: { title: 'YouTube Video & Live', badge: '▶️ YouTube', color: '#dc2626' },
+    tiktok: { title: 'TikTok Edukasi', badge: '🎵 TikTok', color: '#0f172a' },
+    custom: { title: 'Browser Web Terpadu', badge: '🌐 Web Portal', color: '#082740' }
+  };
+  const activeMeta = platformMeta[platform] || platformMeta.facebook;
+
+  return `
+    <div id="inapp-social-workspace" style="margin-bottom:16px;border-radius:16px;overflow:hidden;border:1.5px solid #cbd5e1;background:#fff;box-shadow:0 12px 30px rgba(8,39,64,.14)">
+      <div style="background:linear-gradient(90deg,#082740,#0f3d63);color:#fff;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div class="row" style="gap:8px">
+          <span style="background:${activeMeta.color};color:#fff;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:800">${activeMeta.badge}</span>
+          <strong style="font-size:13.5px">${activeMeta.title} — Mode Menyatu di Aplikasi</strong>
+        </div>
+        <div class="actions">
+          ${state.isAdmin ? `<button type="button" class="button small light" data-action="open-social-links-modal" style="min-height:30px;font-size:11.5px">⚙️ Atur Link</button>` : ''}
+          <button type="button" class="button small light" data-action="reload-inapp-social" style="min-height:30px;font-size:11.5px">🔄 Muat Ulang</button>
+          <button type="button" class="button small danger" data-action="close-inapp-social" style="min-height:30px;font-size:11.5px">✕ Tutup</button>
+        </div>
+      </div>
+
+      <div style="background:#f1f5f9;padding:8px 12px;border-bottom:1px solid #d8e2e8;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px">
+        <div class="actions" style="gap:5px;flex-wrap:wrap">
+          <button type="button" class="social-pill-btn fb" data-action="open-inapp-social" data-platform="facebook" style="${platform === 'facebook' ? 'background:#1877f2;color:#fff;border-color:#1877f2' : ''}">📘 Facebook</button>
+          <button type="button" class="social-pill-btn wa" data-action="open-inapp-social" data-platform="whatsapp" style="${platform === 'whatsapp' ? 'background:#16a34a;color:#fff;border-color:#16a34a' : ''}">💬 WhatsApp Web</button>
+          <button type="button" class="social-pill-btn ig" data-action="open-inapp-social" data-platform="instagram" style="${platform === 'instagram' ? 'background:#db2777;color:#fff;border-color:#db2777' : ''}">📸 Instagram</button>
+          <button type="button" class="social-pill-btn" data-action="open-inapp-social" data-platform="youtube" style="${platform === 'youtube' ? 'background:#dc2626;color:#fff;border-color:#dc2626' : ''}">▶️ YouTube</button>
+          <button type="button" class="social-pill-btn" data-action="open-inapp-social" data-platform="tiktok" style="${platform === 'tiktok' ? 'background:#0f172a;color:#fff;border-color:#0f172a' : ''}">🎵 TikTok</button>
+        </div>
+        <form id="form-inapp-social-url" class="row" style="flex:1;min-width:230px;max-width:440px;gap:5px">
+          <input type="url" name="url" value="${esc(state.socialCustomUrl)}" placeholder="Tempel link halaman FB / IG / YouTube / Web…" style="min-height:32px;font-size:12px;padding:4px 10px">
+          <button type="submit" class="button small navy" style="min-height:32px;font-size:11.5px;white-space:nowrap">Buka</button>
+        </form>
+      </div>
+
+      ${platform === 'whatsapp' ? `
+        <div style="background:#f0fdf4;padding:10px 14px;border-bottom:1px solid #bbf7d0">
+          <form id="form-inapp-wa-direct" class="row" style="flex-wrap:wrap;gap:8px;align-items:flex-end">
+            <div style="flex:1;min-width:175px">
+              <label style="display:block;font-size:11px;font-weight:700;color:#166534;margin-bottom:3px">Pilih Rekan / Nomor WA Tujuan</label>
+              <select id="inapp-wa-contact-pick" style="min-height:34px;font-size:12px;padding:4px 8px">
+                <option value="">-- Ketik Nomor Manual atau Pilih Anggota --</option>
+                ${allFriends.map(u => `<option value="${esc(u.phone)}" ${state.waQuickPhone === u.phone ? 'selected' : ''}>${esc(u.fullName || u.name)} (${esc(u.phone)})</option>`).join('')}
+              </select>
+            </div>
+            <div style="width:155px">
+              <label style="display:block;font-size:11px;font-weight:700;color:#166534;margin-bottom:3px">Nomor WhatsApp</label>
+              <input type="tel" name="phone" id="inapp-wa-phone-input" value="${esc(state.waQuickPhone)}" placeholder="08123456789" style="min-height:34px;font-size:12px;padding:4px 9px" required>
+            </div>
+            <div style="flex:2;min-width:200px">
+              <label style="display:block;font-size:11px;font-weight:700;color:#166534;margin-bottom:3px">Isi Pesan WhatsApp</label>
+              <input type="text" name="text" value="${esc(state.waQuickText)}" placeholder="Assalamu'alaikum, salam sejawat dari Haura Institute…" style="min-height:34px;font-size:12px;padding:4px 9px">
+            </div>
+            <button type="submit" class="button small green" style="min-height:34px;white-space:nowrap">💬 Kirim Pesan WA</button>
+          </form>
+        </div>
+      ` : ''}
+
+      <div style="position:relative;width:100%;height:560px;background:#f8fafc">
+        <iframe
+          id="inapp-social-frame"
+          src="${esc(embedUrl)}"
+          title="${esc(activeMeta.title)}"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; camera; microphone"
+          allowfullscreen
+          style="width:100%;height:100%;border:0;display:block;background:#fff">
+        </iframe>
+      </div>
+    </div>
+  `;
+}
+
 /* ================= TAB 2: KOMUNITAS HAI LINK & DM ================= */
 function renderTabHaiLink() {
   const now = B.serverNow();
@@ -692,10 +825,6 @@ function renderTabHaiLink() {
     setTimeout(() => B.markDirectRead(peer.id), 150);
   }
 
-  const fbUrl = state.settings?.facebookUrl || 'https://www.facebook.com';
-  const igUrl = state.settings?.instagramUrl || 'https://www.instagram.com';
-  const waWebUrl = 'https://web.whatsapp.com';
-
   return `
     <div class="panel-heading">
       <h2>🌐 Beranda Hai Link, Kontak Rekan & Social Media</h2>
@@ -703,14 +832,17 @@ function renderTabHaiLink() {
     </div>
 
     <div class="social-hub-bar">
-      <strong style="font-size:12px;color:#082740">🔗 Akses Cepat Sosial Media:</strong>
+      <strong style="font-size:12px;color:#082740">🔗 Buka Langsung di Aplikasi (Menyatu):</strong>
       <div class="actions">
-        <a href="${esc(fbUrl)}" target="_blank" rel="noopener" class="social-pill-btn fb">📘 Facebook</a>
-        <a href="${esc(igUrl)}" target="_blank" rel="noopener" class="social-pill-btn ig">📸 Instagram</a>
-        <a href="${esc(waWebUrl)}" target="_blank" rel="noopener" class="social-pill-btn wa">💬 WhatsApp Web</a>
-        <button type="button" class="social-pill-btn" data-action="open-social-hub">🖥️ Buka Panel Sosmed</button>
+        <button type="button" class="social-pill-btn fb" data-action="open-inapp-social" data-platform="facebook">📘 Facebook</button>
+        <button type="button" class="social-pill-btn ig" data-action="open-inapp-social" data-platform="instagram">📸 Instagram</button>
+        <button type="button" class="social-pill-btn wa" data-action="open-inapp-social" data-platform="whatsapp">💬 WhatsApp Web</button>
+        <button type="button" class="social-pill-btn" data-action="open-inapp-social" data-platform="youtube">▶️ YouTube</button>
+        <button type="button" class="social-pill-btn" data-action="open-inapp-social" data-platform="tiktok">🎵 TikTok</button>
       </div>
     </div>
+
+    ${renderInAppSocialWorkspace()}
 
     <div class="stories-strip">
       <button type="button" class="story-card" data-action="open-story-modal">
@@ -807,7 +939,6 @@ function renderTabHaiLink() {
           <div class="friends-grid" style="max-height:320px;overflow-y:auto;padding-right:2px">
             ${!filteredFriends.length ? `<p class="empty" style="grid-column:1/-1">Tidak ada kontak pada filter ini.</p>` : filteredFriends.map(u => {
               const online = B.isUserOnline(u.id);
-              const waLink = formatWaUrl(u.phone, `Halo ${u.fullName || u.name || ''}, salam sejawat dari Portal Haura Institute.`);
               return `
                 <div class="friend-card">
                   <div class="friend-avatar-wrap">
@@ -821,7 +952,7 @@ function renderTabHaiLink() {
                   ${u.phone ? `<div class="friend-phone">📱 ${esc(u.phone)}</div>` : `<div class="friend-meta">No. HP belum diisi</div>`}
                   <div class="friend-actions">
                     <button type="button" class="button small navy" data-action="select-dm-peer" data-uid="${esc(u.id)}">💬 DM</button>
-                    ${waLink ? `<a href="${esc(waLink)}" target="_blank" rel="noopener" class="button small green">WA</a>` : ''}
+                    ${u.phone ? `<button type="button" class="button small green" data-action="open-inapp-wa-peer" data-phone="${esc(u.phone)}" data-name="${esc(u.fullName || u.name || '')}">WA</button>` : ''}
                     ${u.phone ? `<a href="tel:${esc(u.phone)}" class="button small light">Telp</a>` : ''}
                   </div>
                 </div>
@@ -840,7 +971,7 @@ function renderTabHaiLink() {
                   <div style="font-size:10.5px;opacity:.85">${peer.phone ? `HP: ${esc(peer.phone)} · ` : ''}${esc(peer.institution || '')}</div>
                 </div>
               </div>
-              ${peer.phone ? `<a href="${esc(formatWaUrl(peer.phone))}" target="_blank" rel="noopener" class="button small green" style="min-height:28px;font-size:11px">Chat WA</a>` : ''}
+              ${peer.phone ? `<button type="button" class="button small green" data-action="open-inapp-wa-peer" data-phone="${esc(peer.phone)}" data-name="${esc(peer.fullName || peer.name || '')}" style="min-height:28px;font-size:11px">Chat WA</button>` : ''}
             </div>
             <div class="chat-messages-scroll" id="dm-scroll-area">
               ${!dmThread.length ? `<p class="empty">Mulai percakapan dengan ${esc(peer.fullName || peer.name)}.</p>` : dmThread.map(m => {
@@ -1395,7 +1526,6 @@ function renderTabAdminKeuangan() {
     state.recapProgramFilter, state.accessPayments
   );
 
-  // Collect all pending items
   const pendingEnrPayments = [];
   for (const enr of state.enrollments) {
     for (const p of (enr.payments || [])) {
@@ -1566,6 +1696,7 @@ function renderTabAdminAkademik() {
       <h2>⚙️ Manajemen Akademik, Sertifikat, Modul & Sistem</h2>
       <div class="actions">
         <button type="button" class="button small navy" data-action="open-hero-settings">🎬 Video & Beranda</button>
+        <button type="button" class="button small light" data-action="open-social-links-modal">🔗 Link Sosmed</button>
         <button type="button" class="button small light" data-action="export-backup">⬇️ Backup</button>
         <button type="button" class="button small light" data-action="open-restore-modal">⬆️ Restore</button>
       </div>
@@ -1682,7 +1813,6 @@ function renderTabAdminAkademik() {
 
       <div style="max-height:460px;overflow-y:auto">
         ${filteredUsers.map(u => {
-          const waLink = formatWaUrl(u.phone);
           return `
             <div class="card" style="padding:10px 12px;margin-bottom:8px;background:#f8fafc">
               <div class="row spread" style="flex-wrap:wrap;align-items:flex-start">
@@ -1695,7 +1825,7 @@ function renderTabAdminAkademik() {
                     <div class="muted" style="font-size:11px">${esc(u.institution || '-')} · <span class="pill" style="padding:1px 7px;font-size:10.5px">Angkatan: ${esc(u.batch || 'Umum')}</span></div>
                     <div style="font-size:11.5px;margin-top:3px">
                       📧 ${esc(u.email || '-')}
-                      ${u.phone ? ` · 📱 <b>${esc(u.phone)}</b> <a href="${esc(waLink)}" target="_blank" rel="noopener" style="color:#087b4b;font-weight:700">[WA]</a>` : ''}
+                      ${u.phone ? ` · 📱 <b>${esc(u.phone)}</b> <button type="button" class="text-button" data-action="open-inapp-wa-peer" data-phone="${esc(u.phone)}" data-name="${esc(u.fullName || u.name || '')}" style="color:#087b4b;font-weight:700">[Chat WA]</button>` : ''}
                     </div>
                   </div>
                 </div>
@@ -1733,7 +1863,6 @@ function renderApp() {
     return;
   }
 
-  // Logged in: check subscription gate
   const gate = HauraFinance.checkSubscriptionGate(state.profile, state.settings, B.serverNow(), state.isAdmin);
   if (gate.blocked) {
     if (landing) landing.hidden = true;
@@ -1912,6 +2041,40 @@ document.addEventListener('click', async e => {
     } else if (action === 'switch-tab') {
       state.activeTab = btn.dataset.tab;
       renderApp();
+    } else if (action === 'open-inapp-social') {
+      state.socialPlatform = btn.dataset.platform || 'facebook';
+      state.socialCustomUrl = '';
+      state.socialPanelOpen = true;
+      state.activeTab = 'hailink';
+      renderApp();
+      document.getElementById('inapp-social-workspace')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (action === 'open-inapp-wa-peer') {
+      state.socialPlatform = 'whatsapp';
+      state.socialPanelOpen = true;
+      state.waQuickPhone = btn.dataset.phone || '';
+      state.waQuickName = btn.dataset.name || '';
+      state.waQuickText = btn.dataset.name ? `Halo ${btn.dataset.name}, salam sejawat dari Portal Haura Institute.` : '';
+      state.activeTab = 'hailink';
+      renderApp();
+      document.getElementById('inapp-social-workspace')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (action === 'reload-inapp-social') {
+      const frame = $('#inapp-social-frame');
+      if (frame) frame.src = resolveSocialEmbedUrl(state.socialPlatform, state.socialCustomUrl);
+    } else if (action === 'close-inapp-social') {
+      state.socialPanelOpen = false;
+      renderApp();
+    } else if (action === 'open-social-links-modal') {
+      const fb = state.settings?.facebookUrl || 'https://www.facebook.com';
+      const ig = state.settings?.instagramUrl || 'https://www.instagram.com';
+      const tt = state.settings?.tiktokUrl || 'https://www.tiktok.com';
+      openModal('🔗 Pengaturan Tautan Sosial Media Resmi', `
+        <form id="form-save-social-links">
+          <div class="field"><label>Tautan Halaman / Grup Facebook</label><input type="url" name="facebookUrl" value="${esc(fb)}"></div>
+          <div class="field"><label>Tautan Profil / Feed Instagram</label><input type="url" name="instagramUrl" value="${esc(ig)}"></div>
+          <div class="field"><label>Tautan Akun / Video TikTok</label><input type="url" name="tiktokUrl" value="${esc(tt)}"></div>
+          <button type="submit" class="button navy" style="width:100%">Simpan Tautan Sosmed</button>
+        </form>
+      `);
     } else if (action === 'banner-prev') {
       const len = (state.settings?.banners || []).length || 1;
       state.bannerIndex = (state.bannerIndex - 1 + len) % len;
@@ -2081,38 +2244,6 @@ document.addEventListener('click', async e => {
       state.selectedDmUid = btn.dataset.uid;
       renderApp();
       document.getElementById('hailink-dm-box')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    } else if (action === 'open-social-hub') {
-      const fb = state.settings?.facebookUrl || 'https://www.facebook.com';
-      const ig = state.settings?.instagramUrl || 'https://www.instagram.com';
-      openModal('🔗 Hub Koneksi Sosial Media & WhatsApp Web', `
-        <p style="font-size:13px;color:#334155;margin-top:0">
-          Hubungkan aktivitas komunitas Haura Institute langsung dengan Facebook, Instagram, dan WhatsApp Web dalam satu klik:
-        </p>
-        <div class="grid-3" style="margin-bottom:12px">
-          <a href="${esc(fb)}" target="_blank" rel="noopener" class="card" style="text-align:center;text-decoration:none;margin:0;background:#eff6ff;border-color:#bfdbfe">
-            <div style="font-size:26px">📘</div>
-            <strong style="color:#1d4ed8">Facebook</strong>
-            <div class="muted" style="font-size:11px">Buka Halaman & Grup</div>
-          </a>
-          <a href="${esc(ig)}" target="_blank" rel="noopener" class="card" style="text-align:center;text-decoration:none;margin:0;background:#fdf2f8;border-color:#fbcfe8">
-            <div style="font-size:26px">📸</div>
-            <strong style="color:#be185d">Instagram</strong>
-            <div class="muted" style="font-size:11px">Buka Feed & Reels</div>
-          </a>
-          <a href="https://web.whatsapp.com" target="_blank" rel="noopener" class="card" style="text-align:center;text-decoration:none;margin:0;background:#f0fdf4;border-color:#bbf7d0">
-            <div style="font-size:26px">💬</div>
-            <strong style="color:#15803d">WhatsApp Web</strong>
-            <div class="muted" style="font-size:11px">Buka Chat WA Web</div>
-          </a>
-        </div>
-        ${state.isAdmin ? `
-          <form id="form-save-social-links" style="border-top:1px solid #e2e8f0;padding-top:10px">
-            <div class="field"><label>Tautan Facebook Resmi Lembaga</label><input type="url" name="facebookUrl" value="${esc(fb)}"></div>
-            <div class="field"><label>Tautan Instagram Resmi Lembaga</label><input type="url" name="instagramUrl" value="${esc(ig)}"></div>
-            <button type="submit" class="button navy" style="width:100%">Simpan Tautan Sosmed</button>
-          </form>
-        ` : ''}
-      `);
     } else if (action === 'open-hero-settings') {
       const s = state.settings || {};
       openModal('🎬 Pengaturan Video Beranda & Tampilan Awal', `
@@ -2665,6 +2796,11 @@ document.addEventListener('change', e => {
     const mode = e.target.value;
     if ($('#issue-single-box')) $('#issue-single-box').hidden = mode !== 'single';
     if ($('#issue-batch-box')) $('#issue-batch-box').hidden = mode !== 'batch';
+  } else if (e.target.id === 'inapp-wa-contact-pick') {
+    const phone = e.target.value;
+    state.waQuickPhone = phone;
+    const inp = $('#inapp-wa-phone-input');
+    if (inp && phone) inp.value = phone;
   }
 });
 
@@ -2689,7 +2825,26 @@ document.addEventListener('submit', async e => {
   const fd = new FormData(form);
 
   try {
-    if (form.id === 'form-edit-profile') {
+    if (form.id === 'form-inapp-social-url') {
+      const url = String(fd.get('url') || '').trim();
+      if (!url) return;
+      state.socialCustomUrl = url;
+      if (/facebook\.com/i.test(url)) state.socialPlatform = 'facebook';
+      else if (/instagram\.com/i.test(url)) state.socialPlatform = 'instagram';
+      else if (/whatsapp\.com|wa\.me/i.test(url)) state.socialPlatform = 'whatsapp';
+      else if (/youtube\.com|youtu\.be/i.test(url)) state.socialPlatform = 'youtube';
+      else if (/tiktok\.com/i.test(url)) state.socialPlatform = 'tiktok';
+      else state.socialPlatform = 'custom';
+      renderApp();
+    } else if (form.id === 'form-inapp-wa-direct') {
+      const phone = String(fd.get('phone') || '').trim();
+      const text = String(fd.get('text') || '').trim();
+      const waUrl = formatWaUrl(phone, text);
+      if (!waUrl) throw new Error('Masukkan nomor WhatsApp tujuan terlebih dahulu.');
+      state.waQuickPhone = phone;
+      state.waQuickText = text;
+      window.location.assign(waUrl);
+    } else if (form.id === 'form-edit-profile') {
       await withBusy('Menyimpan profil…', () => B.setDoc(B.doc('users', state.authUser.uid), {
         fullName: fd.get('fullName'),
         name: fd.get('fullName'),
@@ -3072,7 +3227,8 @@ document.addEventListener('submit', async e => {
     } else if (form.id === 'form-save-social-links') {
       await withBusy('Menyimpan tautan sosial media…', () => B.setDoc(B.doc('settings', 'portal'), {
         facebookUrl: fd.get('facebookUrl'),
-        instagramUrl: fd.get('instagramUrl')
+        instagramUrl: fd.get('instagramUrl'),
+        tiktokUrl: fd.get('tiktokUrl')
       }, { merge: true }));
       closeModal();
       showToast('Tautan sosial media disimpan.');
