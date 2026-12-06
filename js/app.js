@@ -47,6 +47,16 @@ const state = {
   waQuickPhone: '',
   waQuickName: '',
   waQuickText: '',
+  dmFloatingOpen: false,
+  dmFloatingMinimized: false,
+  ytmOpen: false,
+  ytmMinimized: false,
+  ytmUrl: 'https://www.youtube.com/embed/videoseries?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs',
+  ytmTitle: 'YouTube Music — Fokus & Relaksasi Klinis',
+  storyCameraStream: null,
+  storyCapturedBlob: null,
+  storyEffect: 'none',
+  customTheme: null,
   tts: {
     playing: false,
     paused: false,
@@ -244,6 +254,7 @@ function openModal(title, html) {
 }
 
 function closeModal() {
+  stopStoryCamera();
   const dlg = $('#modal');
   if (!dlg) return;
   if (typeof dlg.close === 'function' && dlg.open) dlg.close();
@@ -307,6 +318,222 @@ async function hydrateAsyncMedia(root = document) {
   }
 }
 
+
+const THEME_STORAGE_KEY = 'haura_custom_theme_v1';
+const THEME_PRESETS = {
+  default: { name: 'Haura Navy & Emerald (Default)', primary: '#082740', accent: '#087b4b', gold: '#c6a44e', bg: '#f3f7fa', card: '#ffffff', radius: 16 },
+  royal: { name: 'Royal Midnight & Gold', primary: '#111827', accent: '#b45309', gold: '#eab308', bg: '#f8fafc', card: '#ffffff', radius: 18 },
+  teal: { name: 'Medical Teal & Cyan', primary: '#0f4c5c', accent: '#0d9488', gold: '#f59e0b', bg: '#f0fdfa', card: '#ffffff', radius: 16 },
+  rose: { name: 'Soft Clinic Rose & Slate', primary: '#3b0764', accent: '#be185d', gold: '#d97706', bg: '#fdf2f8', card: '#ffffff', radius: 20 },
+  darkglass: { name: 'Elegant Deep Slate', primary: '#020617', accent: '#059669', gold: '#d4af37', bg: '#e2e8f0', card: '#ffffff', radius: 14 }
+};
+
+function loadCustomTheme() {
+  try {
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    state.customTheme = raw ? { ...THEME_PRESETS.default, ...JSON.parse(raw) } : { ...THEME_PRESETS.default };
+  } catch {
+    state.customTheme = { ...THEME_PRESETS.default };
+  }
+  applyCustomTheme();
+}
+
+function applyCustomTheme() {
+  const t = state.customTheme || THEME_PRESETS.default;
+  const r = document.documentElement.style;
+  r.setProperty('--haura-primary', t.primary || '#082740');
+  r.setProperty('--haura-accent', t.accent || '#087b4b');
+  r.setProperty('--haura-gold', t.gold || '#c6a44e');
+  r.setProperty('--haura-bg', t.bg || '#f3f7fa');
+  r.setProperty('--haura-card', t.card || '#ffffff');
+  r.setProperty('--haura-radius', `${Number(t.radius ?? 16)}px`);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', t.primary || '#082740');
+}
+
+function saveCustomTheme(themeObj) {
+  state.customTheme = { ...THEME_PRESETS.default, ...themeObj };
+  try { localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(state.customTheme)); } catch {}
+  applyCustomTheme();
+}
+
+const STORY_EFFECTS = {
+  none: { label: 'Normal', css: 'none' },
+  warm: { label: '✨ Warm Glow', css: 'contrast(1.08) saturate(1.28) sepia(0.18) brightness(1.04)' },
+  clinical: { label: '💎 Crisp HD', css: 'contrast(1.16) saturate(1.12) brightness(1.05)' },
+  vintage: { label: '🎞️ Vintage', css: 'sepia(0.42) contrast(1.05) brightness(0.98)' },
+  bw: { label: '🖤 Mono Noir', css: 'grayscale(1) contrast(1.22)' },
+  cool: { label: '❄️ Cool Blue', css: 'hue-rotate(15deg) saturate(1.18) brightness(1.04)' },
+  vivid: { label: '🌈 Vivid Pop', css: 'saturate(1.55) contrast(1.12)' }
+};
+
+function stopStoryCamera() {
+  if (state.storyCameraStream) {
+    try { state.storyCameraStream.getTracks().forEach(t => t.stop()); } catch {}
+    state.storyCameraStream = null;
+  }
+}
+
+function extractYoutubeEmbed(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return 'https://www.youtube.com/embed/videoseries?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs';
+  const listMatch = s.match(/[?&]list=([A-Za-z0-9_-]+)/);
+  const vidMatch = s.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([A-Za-z0-9_-]{6,})/);
+  if (vidMatch && listMatch) {
+    return `https://www.youtube-nocookie.com/embed/${vidMatch[1]}?list=${listMatch[1]}&autoplay=1&rel=0`;
+  }
+  if (vidMatch) {
+    return `https://www.youtube-nocookie.com/embed/${vidMatch[1]}?autoplay=1&rel=0`;
+  }
+  if (listMatch) {
+    return `https://www.youtube-nocookie.com/embed/videoseries?list=${listMatch[1]}&autoplay=1&rel=0`;
+  }
+  return `https://www.youtube-nocookie.com/embed?listType=search&list=${encodeURIComponent(s)}&autoplay=1`;
+}
+
+function renderFloatingDmWidget() {
+  const box = $('#floating-dm-container');
+  if (!box) return;
+  if (!state.authUser || !state.dmFloatingOpen) {
+    box.innerHTML = '';
+    return;
+  }
+  const allFriends = state.users.filter(u => u.id !== state.authUser.uid && (u.status === 'approved' || u.role === 'admin'));
+  if (!state.selectedDmUid && allFriends.length) state.selectedDmUid = allFriends[0].id;
+  const peer = allFriends.find(u => u.id === state.selectedDmUid) || null;
+  const dmThread = peer ? state.directMessages
+    .filter(m => (m.fromUid === state.authUser.uid && m.toUid === peer.id) || (m.fromUid === peer.id && m.toUid === state.authUser.uid))
+    .sort((a, b) => String(a.createdAt?.__hauraTime || a.createdAt || '').localeCompare(String(b.createdAt?.__hauraTime || b.createdAt || ''))) : [];
+
+  if (peer && !state.dmFloatingMinimized) {
+    setTimeout(() => B.markDirectRead(peer.id), 150);
+  }
+
+  if (state.dmFloatingMinimized) {
+    box.innerHTML = `
+      <div class="floating-dm-widget minimized">
+        <div style="background:var(--haura-primary);color:#fff;padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <button type="button" data-action="toggle-minimize-dm" style="background:none;border:0;color:#fff;font-weight:800;font-size:12px;cursor:pointer;text-align:left;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+            💬 ${esc(peer ? (peer.fullName || peer.name) : 'Percakapan')}
+          </button>
+          <button type="button" data-action="close-floating-dm" style="background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:6px;padding:2px 7px;cursor:pointer;font-size:11px">✕</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  box.innerHTML = `
+    <div class="floating-dm-widget">
+      <div style="background:var(--haura-primary);color:#fff;padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <div class="row" style="min-width:0;flex:1;gap:6px">
+          <span class="online-dot ${peer && B.isUserOnline(peer.id) ? 'on' : ''}"></span>
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:800;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(peer ? (peer.fullName || peer.name || peer.email) : 'Percakapan Anggota')}</div>
+            <div style="font-size:10px;opacity:.82">${peer ? esc(peer.institution || 'Haura Institute') : 'Pilih kontak'}</div>
+          </div>
+        </div>
+        <div class="actions" style="gap:4px">
+          ${peer?.phone ? `<button type="button" class="button small green" data-action="open-inapp-wa-peer" data-phone="${esc(peer.phone)}" data-name="${esc(peer.fullName || peer.name || '')}" style="min-height:24px;padding:2px 7px;font-size:10.5px">WA</button>` : ''}
+          <button type="button" data-action="toggle-minimize-dm" title="Minimize" style="background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:6px;padding:2px 7px;cursor:pointer;font-size:12px">—</button>
+          <button type="button" data-action="close-floating-dm" title="Tutup" style="background:#dc2626;border:0;color:#fff;border-radius:6px;padding:2px 7px;cursor:pointer;font-size:11px">✕</button>
+        </div>
+      </div>
+      <div style="padding:6px 8px;background:#f1f5f9;border-bottom:1px solid #e2e8f0">
+        <select id="dm-peer-select" style="min-height:30px;font-size:11.5px;padding:3px 8px">
+          ${allFriends.map(u => `<option value="${esc(u.id)}" ${u.id === state.selectedDmUid ? 'selected' : ''}>${esc(u.fullName || u.name || u.email)} (${esc(u.batch || 'Umum')})</option>`).join('')}
+        </select>
+      </div>
+      <div id="dm-scroll-area" style="height:240px;overflow-y:auto;padding:10px;background:#f8fafc;display:flex;flex-direction:column;gap:6px">
+        ${!peer ? `<p class="empty">Belum ada kontak tersedia.</p>` : (!dmThread.length ? `<p class="empty">Mulai obrolan dengan ${esc(peer.fullName || peer.name)}.</p>` : dmThread.map(m => {
+          const mine = m.fromUid === state.authUser.uid;
+          return `
+            <div class="chat-bubble ${mine ? 'mine' : ''}" style="font-size:12px;padding:7px 10px">
+              ${m.imagePath ? `<img data-file-path="${esc(m.imagePath)}" alt="" style="max-width:170px;border-radius:8px;margin-bottom:4px;display:block">` : ''}
+              <div style="white-space:pre-line">${esc(m.text || '')}</div>
+              <div class="chat-meta">
+                <span>${fmtDateTime(m.createdAt)}</span>
+                ${mine ? `<span class="read-tick ${m.readAtMs ? 'read' : ''}">${m.readAtMs ? '✓✓' : '✓'}</span>` : ''}
+              </div>
+            </div>
+          `;
+        }).join(''))}
+      </div>
+      ${peer ? `
+        <form id="form-send-dm" style="padding:7px;background:#fff;border-top:1px solid #d8e2e8;display:flex;gap:5px;align-items:center">
+          <label class="button small light" style="margin:0;cursor:pointer;padding:4px 7px;min-height:30px" title="Kirim Gambar">
+            📷 <input type="file" name="image" accept="image/*" hidden>
+          </label>
+          <input type="text" name="text" placeholder="Tulis pesan…" style="min-height:30px;font-size:12px;padding:4px 8px">
+          <button type="submit" class="button small green" style="min-height:30px;padding:4px 10px;font-size:11.5px">Kirim</button>
+        </form>
+      ` : ''}
+    </div>
+  `;
+  hydrateAsyncMedia(box);
+  const sc = $('#dm-scroll-area');
+  if (sc) sc.scrollTop = sc.scrollHeight;
+}
+
+function renderYtmPlayer() {
+  const box = $('#ytm-player-container');
+  if (!box) return;
+  if (!state.ytmOpen) {
+    box.innerHTML = '';
+    return;
+  }
+  const embedSrc = extractYoutubeEmbed(state.ytmUrl);
+
+  // Tetap pertahankan iframe saat minimize supaya musik tetap jalan di latar belakang!
+  if (state.ytmMinimized) {
+    box.innerHTML = `
+      <div class="ytm-floating-player minimized">
+        <div style="padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <button type="button" data-action="toggle-minimize-ytm" style="background:none;border:0;color:#fff;font-weight:800;font-size:11.5px;cursor:pointer;display:flex;align-items:center;gap:6px;flex:1;min-width:0">
+            <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;flex-shrink:0"></span>
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">🎵 ${esc(state.ytmTitle || 'YouTube Music')}</span>
+          </button>
+          <button type="button" data-action="close-ytm-player" style="background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:50%;width:22px;height:22px;cursor:pointer;font-size:11px">✕</button>
+        </div>
+        <iframe src="${esc(embedSrc)}" allow="autoplay; encrypted-media" style="width:1px;height:1px;opacity:0;pointer-events:none;position:absolute"></iframe>
+      </div>
+    `;
+    return;
+  }
+
+  box.innerHTML = `
+    <div class="ytm-floating-player">
+      <div style="padding:9px 12px;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid rgba(255,255,255,.12)">
+        <div style="display:flex;align-items:center;gap:7px;min-width:0">
+          <span style="background:#dc2626;color:#fff;font-weight:900;font-size:10px;padding:2px 7px;border-radius:999px">YT MUSIC</span>
+          <strong style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(state.ytmTitle)}</strong>
+        </div>
+        <div class="actions" style="gap:4px">
+          <button type="button" data-action="toggle-minimize-ytm" title="Minimize (Tetap Putar)" style="background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:11.5px">—</button>
+          <button type="button" data-action="close-ytm-player" title="Tutup Pemutar" style="background:#dc2626;border:0;color:#fff;border-radius:6px;padding:2px 7px;cursor:pointer;font-size:11px">✕</button>
+        </div>
+      </div>
+
+      <div style="padding:8px 10px;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(255,255,255,.1)">
+        <form id="form-ytm-search" class="row" style="gap:5px">
+          <input type="text" name="query" placeholder="Cari lagu / tempel link YouTube Music…" style="min-height:30px;font-size:11.5px;padding:4px 9px;background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.2)">
+          <button type="submit" class="button small gold" style="min-height:30px;padding:4px 10px;font-size:11px">Putar</button>
+        </form>
+        <div class="actions" style="margin-top:6px;gap:4px;flex-wrap:wrap">
+          <button type="button" class="dock-pill-btn" style="padding:3px 8px;font-size:10px" data-action="ytm-preset" data-title="Murottal & Ketenangan Hati" data-q="murottal al quran merdu penenang hati">🕌 Murottal</button>
+          <button type="button" class="dock-pill-btn" style="padding:3px 8px;font-size:10px" data-action="ytm-preset" data-title="Instrumental Fokus Belajar" data-q="instrumental piano study focus relaxing music">🎹 Fokus</button>
+          <button type="button" class="dock-pill-btn" style="padding:3px 8px;font-size:10px" data-action="ytm-preset" data-title="Pop Indonesia Hits" data-q="lagu pop indonesia terbaru hits">🎧 Pop ID</button>
+          <a href="https://music.youtube.com" target="_blank" rel="noopener" class="dock-pill-btn" style="padding:3px 8px;font-size:10px;text-decoration:none">↗ App YTM</a>
+        </div>
+      </div>
+
+      <div style="width:100%;height:190px;background:#000">
+        <iframe src="${esc(embedSrc)}" title="YouTube Music Player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="width:100%;height:100%;border:0;display:block"></iframe>
+      </div>
+    </div>
+  `;
+}
+
 function getUserProfile() {
   if (!state.authUser) return null;
   const found = state.users.find(u => u.id === state.authUser.uid || u.uid === state.authUser.uid);
@@ -359,6 +586,7 @@ function renderAuthNav() {
           </div>
         </div>
         <button type="button" class="account-menu-item" data-action="edit-profile"><span>✏️ Edit Profil & Biodata</span></button>
+        <button type="button" class="account-menu-item" data-action="open-custom-template"><span>🎨 Custom Template Aplikasi</span></button>
         <button type="button" class="account-menu-item" data-action="upload-avatar-trigger"><span>📷 Ganti Foto Profil</span></button>
         <button type="button" class="account-menu-item" data-action="upload-cover-trigger"><span>🖼️ Ganti Sampul Profil</span></button>
         <button type="button" class="account-menu-item" data-action="change-password"><span>🔑 Ganti Password</span></button>
@@ -831,15 +1059,20 @@ function renderTabHaiLink() {
       <span>${allFriends.length + 1} Anggota Terhubung</span>
     </div>
 
-    <div class="social-hub-bar">
-      <strong style="font-size:12px;color:#082740">🔗 Buka Langsung di Aplikasi (Menyatu):</strong>
-      <div class="actions">
-        <button type="button" class="social-pill-btn fb" data-action="open-inapp-social" data-platform="facebook">📘 Facebook</button>
-        <button type="button" class="social-pill-btn ig" data-action="open-inapp-social" data-platform="instagram">📸 Instagram</button>
-        <button type="button" class="social-pill-btn wa" data-action="open-inapp-social" data-platform="whatsapp">💬 WhatsApp Web</button>
-        <button type="button" class="social-pill-btn" data-action="open-inapp-social" data-platform="youtube">▶️ YouTube</button>
-        <button type="button" class="social-pill-btn" data-action="open-inapp-social" data-platform="tiktok">🎵 TikTok</button>
+    <div class="social-hub-bar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+      <div class="row" style="gap:8px;flex:1;min-width:240px;flex-wrap:wrap">
+        <strong style="font-size:12px;color:#082740;white-space:nowrap">🔗 Buka Aplikasi di Dalam Portal:</strong>
+        <select id="inapp-social-dropdown" style="max-width:230px;min-height:34px;font-size:12.5px;font-weight:700;padding:4px 10px;border-radius:10px">
+          <option value="facebook" ${state.socialPlatform === 'facebook' ? 'selected' : ''}>📘 Facebook</option>
+          <option value="whatsapp" ${state.socialPlatform === 'whatsapp' ? 'selected' : ''}>💬 WhatsApp Web & Pesan</option>
+          <option value="instagram" ${state.socialPlatform === 'instagram' ? 'selected' : ''}>📸 Instagram</option>
+          <option value="youtube" ${state.socialPlatform === 'youtube' ? 'selected' : ''}>▶️ YouTube</option>
+          <option value="tiktok" ${state.socialPlatform === 'tiktok' ? 'selected' : ''}>🎵 TikTok</option>
+          <option value="custom" ${state.socialPlatform === 'custom' ? 'selected' : ''}>🌐 Portal Web / Link Bebas</option>
+        </select>
+        <button type="button" class="button small navy" data-action="launch-dropdown-social" style="min-height:34px">🚀 Buka Sekarang</button>
       </div>
+      ${state.socialPanelOpen ? `<button type="button" class="button small danger" data-action="close-inapp-social" style="min-height:34px">✕ Tutup Tampilan</button>` : ''}
     </div>
 
     ${renderInAppSocialWorkspace()}
@@ -936,11 +1169,11 @@ function renderTabHaiLink() {
           </div>
           <input type="search" id="hailink-friend-search" value="${esc(state.hailinkSearch)}" placeholder="Cari nama, institusi, atau nomor HP…" style="min-height:34px;font-size:12px;margin-bottom:10px">
 
-          <div class="friends-grid" style="max-height:320px;overflow-y:auto;padding-right:2px">
+          <div class="friends-grid-9">
             ${!filteredFriends.length ? `<p class="empty" style="grid-column:1/-1">Tidak ada kontak pada filter ini.</p>` : filteredFriends.map(u => {
               const online = B.isUserOnline(u.id);
               return `
-                <div class="friend-card">
+                <div class="friend-card-mini" title="${esc(u.fullName || u.name || 'Anggota')} — ${esc(u.institution || '')}">
                   <div class="friend-avatar-wrap">
                     ${u.photoPath
                       ? `<img class="friend-avatar" data-file-path="${esc(u.photoPath)}" src="./assets/logo.png" alt="">`
@@ -948,55 +1181,20 @@ function renderTabHaiLink() {
                     <span class="online-dot ${online ? 'on' : ''}"></span>
                   </div>
                   <div class="friend-name">${esc(u.fullName || u.name || 'Anggota')}</div>
-                  <div class="friend-meta">${esc(u.institution || 'Haura')} · ${esc(u.batch || 'Umum')}</div>
-                  ${u.phone ? `<div class="friend-phone">📱 ${esc(u.phone)}</div>` : `<div class="friend-meta">No. HP belum diisi</div>`}
+                  <div class="friend-meta">${esc(u.batch || 'Umum')}</div>
                   <div class="friend-actions">
-                    <button type="button" class="button small navy" data-action="select-dm-peer" data-uid="${esc(u.id)}">💬 DM</button>
+                    <button type="button" class="button small navy" data-action="select-dm-peer" data-uid="${esc(u.id)}">💬</button>
                     ${u.phone ? `<button type="button" class="button small green" data-action="open-inapp-wa-peer" data-phone="${esc(u.phone)}" data-name="${esc(u.fullName || u.name || '')}">WA</button>` : ''}
-                    ${u.phone ? `<a href="tel:${esc(u.phone)}" class="button small light">Telp</a>` : ''}
                   </div>
                 </div>
               `;
             }).join('')}
           </div>
-        </div>
-
-        ${peer ? `
-          <div class="chat-thread-box" id="hailink-dm-box">
-            <div style="background:#082740;color:#fff;padding:9px 12px;display:flex;justify-content:space-between;align-items:center">
-              <div class="row">
-                <span class="online-dot ${B.isUserOnline(peer.id) ? 'on' : ''}"></span>
-                <div>
-                  <strong style="font-size:13px">${esc(peer.fullName || peer.name || peer.email)}</strong>
-                  <div style="font-size:10.5px;opacity:.85">${peer.phone ? `HP: ${esc(peer.phone)} · ` : ''}${esc(peer.institution || '')}</div>
-                </div>
-              </div>
-              ${peer.phone ? `<button type="button" class="button small green" data-action="open-inapp-wa-peer" data-phone="${esc(peer.phone)}" data-name="${esc(peer.fullName || peer.name || '')}" style="min-height:28px;font-size:11px">Chat WA</button>` : ''}
-            </div>
-            <div class="chat-messages-scroll" id="dm-scroll-area">
-              ${!dmThread.length ? `<p class="empty">Mulai percakapan dengan ${esc(peer.fullName || peer.name)}.</p>` : dmThread.map(m => {
-                const mine = m.fromUid === state.authUser.uid;
-                return `
-                  <div class="chat-bubble ${mine ? 'mine' : ''}">
-                    ${m.imagePath ? `<img data-file-path="${esc(m.imagePath)}" alt="" style="max-width:200px;border-radius:8px;margin-bottom:4px;display:block">` : ''}
-                    <div style="white-space:pre-line">${esc(m.text || '')}</div>
-                    <div class="chat-meta">
-                      <span>${fmtDateTime(m.createdAt)}</span>
-                      ${mine ? `<span class="read-tick ${m.readAtMs ? 'read' : ''}">${m.readAtMs ? '✓✓' : '✓'}</span>` : ''}
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-            <form id="form-send-dm" style="padding:8px;background:#fff;border-top:1px solid #d8e2e8;display:flex;gap:6px;align-items:center">
-              <label class="button small light" style="margin:0;cursor:pointer" title="Kirim Gambar">
-                📷 <input type="file" name="image" accept="image/*" hidden>
-              </label>
-              <input type="text" name="text" placeholder="Ketik pesan langsung…" style="min-height:35px">
-              <button type="submit" class="button small green">Kirim</button>
-            </form>
+          <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center">
+            <small class="muted" style="font-size:11px">Menampilkan 9 kotak kontak per tampilan</small>
+            <button type="button" class="button small navy" data-action="open-floating-dm" style="min-height:28px;font-size:11px">💬 Buka Kotak Pesan</button>
           </div>
-        ` : ''}
+        </div>
       </div>
     </div>
   `;
@@ -1860,6 +2058,7 @@ function renderApp() {
     if (lockView) lockView.hidden = true;
     if (portal) portal.hidden = true;
     renderLanding();
+    renderYtmPlayer();
     return;
   }
 
@@ -1914,8 +2113,8 @@ function renderApp() {
     default: content.innerHTML = renderTabPelatihan();
   }
   hydrateAsyncMedia(content);
-  const dmScroll = $('#dm-scroll-area');
-  if (dmScroll) dmScroll.scrollTop = dmScroll.scrollHeight;
+  renderFloatingDmWidget();
+  renderYtmPlayer();
 }
 
 /* ================= E-BOOK READER & TEXT-TO-VOICE ENGINE ================= */
@@ -2217,13 +2416,99 @@ document.addEventListener('click', async e => {
       }, state.settings);
       openHtmlWindow(html);
     } else if (action === 'open-story-modal') {
-      openModal('Buat Story Hai Link (24 Jam)', `
+      stopStoryCamera();
+      state.storyCapturedBlob = null;
+      state.storyEffect = 'none';
+      openModal('📸 Buat Story Kamera & Efek (24 Jam)', `
         <form id="form-new-story">
-          <div class="field"><label>Teks Singkat Story</label><input type="text" name="text" maxlength="140" placeholder="Sedang praktik hecting & perawatan luka…" required></div>
-          <div class="field"><label>Foto Story (Opsional)</label><input type="file" name="image" accept="image/*"></div>
-          <button type="submit" class="button green" style="width:100%">Bagikan Story</button>
+          <div style="background:#082740;border-radius:14px;overflow:hidden;position:relative;margin-bottom:10px">
+            <video id="story-cam-video" autoplay playsinline muted hidden style="width:100%;max-height:290px;object-fit:cover;display:block;transform:scaleX(-1)"></video>
+            <canvas id="story-cam-canvas" hidden style="width:100%;max-height:290px;object-fit:contain;display:block;background:#020617"></canvas>
+            <div id="story-cam-placeholder" style="padding:28px 16px;text-align:center;color:#fff">
+              <div style="font-size:32px;margin-bottom:6px">📷</div>
+              <div style="font-size:13px;font-weight:700">Ambil Foto Langsung dari Kamera atau Pilih Galeri</div>
+              <div style="font-size:11.5px;opacity:.8;margin-top:2px">Dilengkapi efek warna klinis & artistik</div>
+            </div>
+          </div>
+
+          <div class="actions" style="margin-bottom:10px;justify-content:center;flex-wrap:wrap">
+            <button type="button" class="button small navy" data-action="start-story-camera">🎥 Buka Kamera</button>
+            <button type="button" class="button small gold" id="btn-snap-story" data-action="snap-story-photo" hidden>📸 Jepret Foto</button>
+            <button type="button" class="button small light" id="btn-retake-story" data-action="start-story-camera" hidden>🔄 Ulangi</button>
+            <label class="button small light" style="margin:0;cursor:pointer">
+              🖼️ Dari Galeri <input type="file" name="image" id="story-gallery-input" accept="image/*" hidden>
+            </label>
+          </div>
+
+          <div class="field">
+            <label>Pilih Efek Kamera / Foto</label>
+            <div class="actions" style="flex-wrap:wrap;gap:5px">
+              ${Object.entries(STORY_EFFECTS).map(([k, ef]) => `
+                <button type="button" class="button small ${k === 'none' ? 'green' : 'light'}" data-action="set-story-effect" data-effect="${k}" style="font-size:11px;padding:4px 9px;min-height:28px">${ef.label}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="field"><label>Teks / Caption Story</label><input type="text" name="text" maxlength="140" placeholder="Sedang praktik hecting & perawatan luka…" required></div>
+          <button type="submit" class="button green" style="width:100%">🚀 Bagikan Story Sekarang</button>
         </form>
       `);
+    } else if (action === 'start-story-camera') {
+      stopStoryCamera();
+      state.storyCapturedBlob = null;
+      const vid = $('#story-cam-video');
+      const cvs = $('#story-cam-canvas');
+      const ph = $('#story-cam-placeholder');
+      const snapBtn = $('#btn-snap-story');
+      const retakeBtn = $('#btn-retake-story');
+      if (!navigator.mediaDevices?.getUserMedia) {
+        showToast('Perangkat/browser tidak mendukung kamera langsung. Gunakan tombol Dari Galeri.');
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      state.storyCameraStream = stream;
+      if (vid) {
+        vid.srcObject = stream;
+        vid.style.filter = STORY_EFFECTS[state.storyEffect]?.css || 'none';
+        vid.hidden = false;
+      }
+      if (cvs) cvs.hidden = true;
+      if (ph) ph.hidden = true;
+      if (snapBtn) snapBtn.hidden = false;
+      if (retakeBtn) retakeBtn.hidden = true;
+    } else if (action === 'set-story-effect') {
+      state.storyEffect = btn.dataset.effect || 'none';
+      const cssFilter = STORY_EFFECTS[state.storyEffect]?.css || 'none';
+      const vid = $('#story-cam-video');
+      const cvs = $('#story-cam-canvas');
+      if (vid) vid.style.filter = cssFilter;
+      if (cvs) cvs.style.filter = cssFilter;
+      $$('[data-action="set-story-effect"]').forEach(b => {
+        b.classList.toggle('green', b.dataset.effect === state.storyEffect);
+        b.classList.toggle('light', b.dataset.effect !== state.storyEffect);
+      });
+    } else if (action === 'snap-story-photo') {
+      const vid = $('#story-cam-video');
+      const cvs = $('#story-cam-canvas');
+      if (!vid || !cvs || vid.hidden) return;
+      const w = vid.videoWidth || 720;
+      const h = vid.videoHeight || 960;
+      cvs.width = w;
+      cvs.height = h;
+      const ctx = cvs.getContext('2d');
+      ctx.save();
+      ctx.filter = STORY_EFFECTS[state.storyEffect]?.css || 'none';
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(vid, 0, 0, w, h);
+      ctx.restore();
+      stopStoryCamera();
+      vid.hidden = true;
+      cvs.hidden = false;
+      cvs.style.filter = 'none';
+      if ($('#btn-snap-story')) $('#btn-snap-story').hidden = true;
+      if ($('#btn-retake-story')) $('#btn-retake-story').hidden = false;
+      cvs.toBlob(blob => { state.storyCapturedBlob = blob; }, 'image/webp', 0.88);
     } else if (action === 'view-story') {
       const st = state.communityPosts.find(x => x.id === btn.dataset.postId);
       if (!st) return;
@@ -2240,10 +2525,104 @@ document.addEventListener('click', async e => {
     } else if (action === 'focus-comment') {
       const form = document.querySelector(`[data-comment-form="${btn.dataset.postId}"] input`);
       if (form) form.focus();
+    } else if (action === 'launch-dropdown-social') {
+      const sel = $('#inapp-social-dropdown');
+      state.socialPlatform = sel?.value || state.socialPlatform || 'facebook';
+      state.socialCustomUrl = '';
+      state.socialPanelOpen = true;
+      state.activeTab = 'hailink';
+      renderApp();
+      document.getElementById('inapp-social-workspace')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } else if (action === 'select-dm-peer') {
       state.selectedDmUid = btn.dataset.uid;
-      renderApp();
-      document.getElementById('hailink-dm-box')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      state.dmFloatingOpen = true;
+      state.dmFloatingMinimized = false;
+      renderFloatingDmWidget();
+    } else if (action === 'open-floating-dm') {
+      state.dmFloatingOpen = true;
+      state.dmFloatingMinimized = false;
+      renderFloatingDmWidget();
+    } else if (action === 'toggle-minimize-dm') {
+      state.dmFloatingMinimized = !state.dmFloatingMinimized;
+      renderFloatingDmWidget();
+    } else if (action === 'close-floating-dm') {
+      state.dmFloatingOpen = false;
+      renderFloatingDmWidget();
+    } else if (action === 'quick-books') {
+      if (!state.authUser) {
+        showToast('Silakan masuk akun untuk membaca modul & buku saku.');
+        await B.login();
+      } else {
+        state.activeTab = 'modul';
+        renderApp();
+        $('#portal-view')?.scrollIntoView({ behavior: 'smooth' });
+      }
+    } else if (action === 'quick-consult') {
+      if (!state.authUser) {
+        showToast('Silakan masuk akun untuk layanan Konsultasi SBAR.');
+        await B.login();
+      } else {
+        state.activeTab = 'sbar';
+        renderApp();
+        $('#portal-view')?.scrollIntoView({ behavior: 'smooth' });
+      }
+    } else if (action === 'open-ytm-player') {
+      state.ytmOpen = true;
+      state.ytmMinimized = false;
+      renderYtmPlayer();
+    } else if (action === 'toggle-minimize-ytm') {
+      state.ytmMinimized = !state.ytmMinimized;
+      renderYtmPlayer();
+    } else if (action === 'close-ytm-player') {
+      state.ytmOpen = false;
+      renderYtmPlayer();
+    } else if (action === 'ytm-preset') {
+      state.ytmTitle = btn.dataset.title || 'YouTube Music';
+      state.ytmUrl = btn.dataset.q || '';
+      state.ytmOpen = true;
+      state.ytmMinimized = false;
+      renderYtmPlayer();
+    } else if (action === 'open-custom-template') {
+      const menu = $('#account-menu');
+      if (menu) menu.hidden = true;
+      const t = state.customTheme || THEME_PRESETS.default;
+      openModal('🎨 Custom Template & Tampilan Aplikasi', `
+        <form id="form-custom-template">
+          <div class="field">
+            <label>Preset Tema Cepat</label>
+            <div class="actions" style="flex-wrap:wrap;gap:6px">
+              ${Object.entries(THEME_PRESETS).map(([key, p]) => `
+                <button type="button" class="button small light" data-action="apply-theme-preset" data-preset="${key}" style="border-left:6px solid ${p.primary}">${esc(p.name)}</button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>Warna Utama (Header & Navigasi)</label><input type="color" name="primary" value="${esc(t.primary)}"></div>
+            <div class="field"><label>Warna Aksen (Tombol & Sorotan)</label><input type="color" name="accent" value="${esc(t.accent)}"></div>
+            <div class="field"><label>Warna Emas / Badge</label><input type="color" name="gold" value="${esc(t.gold)}"></div>
+            <div class="field"><label>Warna Latar Belakang</label><input type="color" name="bg" value="${esc(t.bg)}"></div>
+          </div>
+          <div class="field">
+            <label>Kelengkungan Sudut Kartu (Radius: <span id="radius-val-lbl">${t.radius}</span>px)</label>
+            <input type="range" name="radius" min="6" max="28" value="${t.radius}" oninput="document.getElementById('radius-val-lbl').textContent=this.value">
+          </div>
+          <div class="row spread" style="margin-top:12px">
+            <button type="button" class="button small light" data-action="reset-custom-theme">Reset Default</button>
+            <button type="submit" class="button green">Simpan & Terapkan Template</button>
+          </div>
+        </form>
+      `);
+    } else if (action === 'apply-theme-preset') {
+      const p = THEME_PRESETS[btn.dataset.preset];
+      if (p) {
+        saveCustomTheme(p);
+        closeModal();
+        showToast(`Tema "${p.name}" diterapkan.`);
+      }
+    } else if (action === 'reset-custom-theme') {
+      saveCustomTheme(THEME_PRESETS.default);
+      closeModal();
+      showToast('Template dikembalikan ke pengaturan awal.');
     } else if (action === 'open-hero-settings') {
       const s = state.settings || {};
       openModal('🎬 Pengaturan Video Beranda & Tampilan Awal', `
@@ -2801,6 +3180,37 @@ document.addEventListener('change', e => {
     state.waQuickPhone = phone;
     const inp = $('#inapp-wa-phone-input');
     if (inp && phone) inp.value = phone;
+  } else if (e.target.id === 'inapp-social-dropdown') {
+    state.socialPlatform = e.target.value;
+    state.socialCustomUrl = '';
+    state.socialPanelOpen = true;
+    renderApp();
+  } else if (e.target.id === 'story-gallery-input') {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    stopStoryCamera();
+    state.storyCapturedBlob = null;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const cvs = $('#story-cam-canvas');
+      const vid = $('#story-cam-video');
+      const ph = $('#story-cam-placeholder');
+      if (cvs) {
+        cvs.width = img.width;
+        cvs.height = img.height;
+        const ctx = cvs.getContext('2d');
+        ctx.filter = STORY_EFFECTS[state.storyEffect]?.css || 'none';
+        ctx.drawImage(img, 0, 0);
+        cvs.hidden = false;
+        cvs.style.filter = 'none';
+        cvs.toBlob(blob => { state.storyCapturedBlob = blob; }, 'image/webp', 0.88);
+      }
+      if (vid) vid.hidden = true;
+      if (ph) ph.hidden = true;
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
   }
 });
 
@@ -2903,12 +3313,12 @@ document.addEventListener('submit', async e => {
       showToast('Postingan diterbitkan.');
     } else if (form.id === 'form-new-story') {
       const text = String(fd.get('text') || '').trim();
-      const img = fd.get('image');
+      const imgFile = state.storyCapturedBlob || fd.get('image');
       await withBusy('Membagikan story…', async () => {
         let imagePath = '';
-        if (img && img.size > 0) {
+        if (imgFile && imgFile.size > 0) {
           imagePath = `community/story-${state.authUser.uid}-${Date.now()}.webp`;
-          await B.uploadFile(imagePath, img);
+          await B.uploadFile(imagePath, imgFile);
         }
         await B.createCommunityPost({
           kind: 'story',
@@ -2918,8 +3328,27 @@ document.addEventListener('submit', async e => {
           authorInstitution: state.profile?.institution || ''
         });
       });
+      state.storyCapturedBlob = null;
       closeModal();
       showToast('Story aktif selama 24 jam.');
+    } else if (form.id === 'form-ytm-search') {
+      const q = String(fd.get('query') || '').trim();
+      if (!q) return;
+      state.ytmTitle = q.length > 34 ? q.slice(0, 34) + '…' : q;
+      state.ytmUrl = q;
+      state.ytmOpen = true;
+      state.ytmMinimized = false;
+      renderYtmPlayer();
+    } else if (form.id === 'form-custom-template') {
+      saveCustomTheme({
+        primary: fd.get('primary'),
+        accent: fd.get('accent'),
+        gold: fd.get('gold'),
+        bg: fd.get('bg'),
+        radius: Number(fd.get('radius') || 16)
+      });
+      closeModal();
+      showToast('Custom template aplikasi berhasil disimpan!');
     } else if (form.dataset.commentForm) {
       const postId = form.dataset.commentForm;
       const text = String(fd.get('comment') || '').trim();
@@ -3322,6 +3751,7 @@ B.onAuth(user => {
   renderApp();
 });
 
+loadCustomTheme();
 bindCollections();
 renderApp();
 
