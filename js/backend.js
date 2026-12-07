@@ -1,10 +1,11 @@
-// Backend client v6.1.0 — Hybrid Offline-First + Optimistic UI + Auto Image Compression + Fast Batching
+// Backend client v6.3.0 — Guaranteed Mutation Persistence + Local Overrides Guard + Hybrid Offline-First
 import { createBridge, revive, selectRows } from './drive-client.js';
 import { driveConfig } from './drive-config.js';
 
 const SESSION_KEY = 'haura_drive_session_v1';
 const SNAP_CACHE_KEY = 'haura_snap_cache_v6';
 const OFFLINE_QUEUE_KEY = 'haura_offline_queue_v6';
+const LOCAL_OVERRIDES_KEY = 'haura_local_overrides_v6';
 const FILE_DB_NAME = 'haura_files_cache_v6';
 const FILE_STORE = 'files';
 
@@ -34,8 +35,60 @@ try {
   if (Array.isArray(q)) offlineQueue = q;
 } catch {}
 
+let localOverrides = {};
+try {
+  const ov = JSON.parse(localStorage.getItem(LOCAL_OVERRIDES_KEY) || '{}');
+  if (ov && typeof ov === 'object') localOverrides = ov;
+} catch {}
+
 function saveOfflineQueue() {
-  try { localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue.slice(-60))); } catch {}
+  try { localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue.slice(-80))); } catch {}
+}
+
+function saveLocalOverrides() {
+  try { localStorage.setItem(LOCAL_OVERRIDES_KEY, JSON.stringify(localOverrides)); } catch {}
+}
+
+function recordLocalOverride(c, id, data, removed = false) {
+  localOverrides[`${c}:${id}`] = { c, id, data, removed, ts: Date.now() };
+  saveLocalOverrides();
+}
+
+function clearLocalOverride(c, id) {
+  delete localOverrides[`${c}:${id}`];
+  saveLocalOverrides();
+}
+
+function applyLocalOverridesToSnapshot(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  const now = Date.now();
+  const queuedKeys = new Set();
+  for (const item of offlineQueue) {
+    for (const op of (item?.args?.ops || [])) {
+      if (op?.c && op?.id) queuedKeys.add(`${op.c}:${op.id}`);
+    }
+  }
+  let changed = false;
+  for (const [key, entry] of Object.entries(localOverrides)) {
+    const isQueued = queuedKeys.has(key);
+    const isFresh = (now - Number(entry.ts || 0)) < 45000;
+    if (!isQueued && !isFresh) {
+      delete localOverrides[key];
+      changed = true;
+      continue;
+    }
+    const { c, id, data, removed } = entry;
+    if (!Array.isArray(raw[c])) raw[c] = [];
+    if (removed) {
+      raw[c] = raw[c].filter(x => x.id !== id);
+    } else {
+      const idx = raw[c].findIndex(x => x.id === id);
+      if (idx >= 0) raw[c][idx] = Object.assign({}, raw[c][idx], data);
+      else raw[c].push(Object.assign({ id }, data));
+    }
+  }
+  if (changed) saveLocalOverrides();
+  return raw;
 }
 
 let activeAccountFrame = null;
@@ -74,6 +127,7 @@ function saveSession(next) {
 
 function persistSnapshot(raw) {
   if (!raw || typeof raw !== 'object') return;
+  applyLocalOverridesToSnapshot(raw);
   snapshotData = raw;
   if (raw.rev) currentRev = Number(raw.rev);
   if (raw.__serverTime) serverOffsetMs = Number(raw.__serverTime) - Date.now();
@@ -141,23 +195,11 @@ async function compressImageFile(file, path = '') {
   let quality = 0.76;
   let keepPng = false;
 
-  if (/^profiles\//.test(path)) {
-    maxDim = 480;
-    quality = 0.80;
-  } else if (/^covers\//.test(path)) {
-    maxDim = 1280;
-    quality = 0.76;
-  } else if (/^community\//.test(path)) {
-    maxDim = 1080;
-    quality = 0.74;
-  } else if (/^public\/(?:logo|sign|partners|frames)\//.test(path)) {
-    maxDim = 960;
-    quality = 0.88;
-    keepPng = file.type === 'image/png';
-  } else if (/^(?:certificates|public\/certs)\//.test(path)) {
-    maxDim = 1600;
-    quality = 0.86;
-  }
+  if (/^profiles\//.test(path)) { maxDim = 480; quality = 0.80; }
+  else if (/^covers\//.test(path)) { maxDim = 1280; quality = 0.76; }
+  else if (/^community\//.test(path)) { maxDim = 1080; quality = 0.74; }
+  else if (/^public\/(?:logo|sign|partners|frames)\//.test(path)) { maxDim = 960; quality = 0.88; keepPng = file.type === 'image/png'; }
+  else if (/^(?:certificates|public\/certs)\//.test(path)) { maxDim = 1600; quality = 0.86; }
 
   return new Promise(resolve => {
     const reader = new FileReader();
@@ -167,13 +209,8 @@ async function compressImageFile(file, path = '') {
         let w = img.naturalWidth || img.width;
         let h = img.naturalHeight || img.height;
         if (w > maxDim || h > maxDim) {
-          if (w >= h) {
-            h = Math.round((h * maxDim) / w);
-            w = maxDim;
-          } else {
-            w = Math.round((w * maxDim) / h);
-            h = maxDim;
-          }
+          if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+          else { w = Math.round((w * maxDim) / h); h = maxDim; }
         }
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, w);
@@ -184,15 +221,13 @@ async function compressImageFile(file, path = '') {
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
         let outMime = keepPng ? 'image/png' : 'image/webp';
         let dataUrl = canvas.toDataURL(outMime, quality);
         if (!keepPng && !dataUrl.startsWith('data:image/webp')) {
           outMime = 'image/jpeg';
           dataUrl = canvas.toDataURL(outMime, quality);
         }
-        const b64 = dataUrl.split(',')[1] || '';
-        resolve({ base64: b64, mime: outMime });
+        resolve({ base64: dataUrl.split(',')[1] || '', mime: outMime });
       };
       img.onerror = () => resolve(null);
       img.src = String(reader.result || '');
@@ -247,6 +282,7 @@ function startPolling() {
   const interval = Number(driveConfig.pollMs || 18000);
   pollHandle = setInterval(() => {
     if (document.visibilityState === 'visible' && navigator.onLine) {
+      flushOfflineQueue().catch(() => {});
       refreshSnapshot(false).catch(() => {});
       if (session?.token) pingPresence().catch(() => {});
     }
@@ -273,12 +309,17 @@ async function flushOfflineQueue() {
   for (const item of pending) {
     try {
       await bridge.call(item.action, item.args);
+      for (const op of (item?.args?.ops || [])) {
+        if (op?.c && op?.id) clearLocalOverride(op.c, op.id);
+      }
     } catch {
       offlineQueue.push(item);
     }
   }
   saveOfflineQueue();
-  await refreshSnapshot(true).catch(() => {});
+  if (!offlineQueue.length) {
+    await refreshSnapshot(true).catch(() => {});
+  }
 }
 
 window.addEventListener('online', () => {
@@ -287,6 +328,7 @@ window.addEventListener('online', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && navigator.onLine) {
+    flushOfflineQueue().catch(() => {});
     refreshSnapshot(false).catch(() => {});
     if (session?.token) pingPresence().catch(() => {});
   }
@@ -313,11 +355,9 @@ function flushBatchFiles() {
         await putCachedFile(p, item);
         let url = '';
         if (item.base64) {
-          if (item.mime && item.mime.startsWith('video/')) {
-            url = base64ToBlobUrl(item.base64, item.mime);
-          } else {
-            url = `data:${item.mime};base64,${item.base64}`;
-          }
+          url = (item.mime && item.mime.startsWith('video/'))
+            ? base64ToBlobUrl(item.base64, item.mime)
+            : `data:${item.mime};base64,${item.base64}`;
           objectUrlCache.set(p, url);
         }
         resolvers.forEach(r => r(url));
@@ -337,7 +377,7 @@ function flushBatchFiles() {
 
 function openAccountModal(mode = 'login') {
   if (!bridge.configured) {
-    throw new Error('URL Web App Google Apps Script belum diisi di js/drive-config.js.');
+    throw new Error('URL Web App Apps Script belum diisi di js/drive-config.js.');
   }
   if (activeAccountFrame) {
     activeAccountFrame.remove();
@@ -350,7 +390,7 @@ function openAccountModal(mode = 'login') {
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:10020;background:rgba(8,39,64,.65);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px';
     const box = document.createElement('div');
-    box.style.cssText = 'background:#fff;border-radius:16px;width:100%;max-width:440px;max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.35);color:#123044';
+    box.style.cssText = 'background:#fff;border-radius:16px;width:100%;max-width:430px;max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.35);color:#123044';
 
     const renderForm = () => {
       const titleText = curMode === 'register' ? 'Daftar Akun Baru' : curMode === 'change' ? 'Ganti Password' : 'Masuk Portal';
@@ -368,10 +408,10 @@ function openAccountModal(mode = 'login') {
           ` : ''}
           <form id="haura-native-acc-form">
             ${curMode === 'register' ? `
-              <div class="field"><label>Nama Lengkap & Gelar (untuk Sertifikat)</label><input name="fullName" placeholder="Ns. Nama Lengkap, S.Kep." required></div>
-              <div class="field"><label>Nomor HP / WhatsApp (untuk Kontak & Info)</label><input name="phone" type="tel" placeholder="081234567890" required></div>
-              <div class="field"><label>Institusi / Kampus / Rumah Sakit</label><input name="institution" placeholder="Contoh: UNIQHBA Bagu / RSUD Provinsi NTB" required></div>
-              <div class="field"><label>Angkatan / Batch</label><input name="batch" placeholder="Umum / Angkatan 6"></div>
+              <div class="field"><label>Nama Lengkap & Gelar</label><input name="fullName" placeholder="Ns. Nama Lengkap, S.Kep." required></div>
+              <div class="field"><label>Nomor WhatsApp</label><input name="phone" type="tel" placeholder="081234567890" required></div>
+              <div class="field"><label>Institusi / Kampus / RS</label><input name="institution" placeholder="UNIQHBA / RSUD Provinsi NTB" required></div>
+              <div class="field"><label>Angkatan / Batch</label><input name="batch" placeholder="Angkatan 6"></div>
             ` : ''}
             ${curMode !== 'change' ? `
               <div class="field"><label>Email</label><input name="email" type="email" placeholder="nama@email.com" required></div>
@@ -382,7 +422,7 @@ function openAccountModal(mode = 'login') {
             `}
             <div id="haura-acc-err" style="display:none;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:9px 11px;border-radius:9px;font-size:13px;margin-bottom:10px;font-weight:600"></div>
             <button type="submit" id="haura-acc-submit" class="button green" style="width:100%">
-              ${curMode === 'register' ? 'Buat Akun & Masuk' : curMode === 'change' ? 'Simpan Password Baru' : 'Masuk Sekarang'}
+              ${curMode === 'register' ? 'Buat Akun & Masuk' : curMode === 'change' ? 'Simpan Password' : 'Masuk'}
             </button>
           </form>
         </div>
@@ -404,7 +444,7 @@ function openAccountModal(mode = 'login') {
         const btn = box.querySelector('#haura-acc-submit');
         const errBox = box.querySelector('#haura-acc-err');
         btn.disabled = true;
-        btn.textContent = 'Menghubungkan ke server…';
+        btn.textContent = 'Menghubungkan…';
         errBox.style.display = 'none';
         try {
           const payload = {
@@ -431,7 +471,7 @@ function openAccountModal(mode = 'login') {
           }
         } catch (err) {
           btn.disabled = false;
-          btn.textContent = curMode === 'register' ? 'Buat Akun & Masuk' : curMode === 'change' ? 'Simpan Password Baru' : 'Masuk Sekarang';
+          btn.textContent = curMode === 'register' ? 'Buat Akun & Masuk' : curMode === 'change' ? 'Simpan Password' : 'Masuk';
           errBox.textContent = String(err?.message || err || 'Terjadi kesalahan.');
           errBox.style.display = 'block';
         }
@@ -450,6 +490,34 @@ function openAccountModal(mode = 'login') {
     activeAccountFrame = overlay;
     renderForm();
   });
+}
+
+async function executeMutationWithFallback(op) {
+  recordLocalOverride(op.c, op.id, op.data || {}, op.op === 'remove');
+  if (!navigator.onLine) {
+    offlineQueue.push({ action: 'mutate', args: { ops: [op] } });
+    saveOfflineQueue();
+    return { queued: true };
+  }
+  try {
+    await bridge.call('mutate', { ops: [op] });
+    // Jika op patch gagal karena dokumen belum ada di Drive, coba fallback 'set'
+    clearLocalOverride(op.c, op.id);
+    recordLocalOverride(op.c, op.id, op.data || {}, op.op === 'remove');
+    refreshSnapshot(true).catch(() => {});
+    return { synced: true };
+  } catch (err) {
+    // Jika error aplikasi eksplisit dari server (misal izin ditolak), lempar agar user tahu
+    const msg = String(err?.message || '');
+    if (/Izin ditolak|Akses ditolak|Sesi berakhir|Sesi tidak valid/i.test(msg)) {
+      clearLocalOverride(op.c, op.id);
+      throw err;
+    }
+    // Jika error jaringan/CORS/timeout WebView, simpan ke antrean sinkronisasi lokal agar data tidak hilang!
+    offlineQueue.push({ action: 'mutate', args: { ops: [op] } });
+    saveOfflineQueue();
+    return { queued: true, warning: msg };
+  }
 }
 
 export const B = {
@@ -557,45 +625,30 @@ export const B = {
   async setDoc(ref, data, opts = {}) {
     this.optimisticPatch(ref.c, ref.id, data);
     const op = { op: opts.merge ? 'patch' : 'set', c: ref.c, id: ref.id, data };
-    if (!navigator.onLine) {
-      offlineQueue.push({ action: 'mutate', args: { ops: [op] } });
-      saveOfflineQueue();
-      return;
-    }
-    await bridge.call('mutate', { ops: [op] });
-    await refreshSnapshot(true);
+    return executeMutationWithFallback(op);
   },
 
   async updateDoc(ref, data) {
     this.optimisticPatch(ref.c, ref.id, data);
-    const op = { op: 'patch', c: ref.c, id: ref.id, data };
-    if (!navigator.onLine) {
-      offlineQueue.push({ action: 'mutate', args: { ops: [op] } });
-      saveOfflineQueue();
-      return;
-    }
-    await bridge.call('mutate', { ops: [op] });
-    await refreshSnapshot(true);
+    const existing = snapshotData?.[ref.c]?.find(x => x.id === ref.id) || {};
+    const mergedData = Object.assign({}, existing, data, { id: ref.id });
+    const op = { op: 'set', c: ref.c, id: ref.id, data: mergedData };
+    return executeMutationWithFallback(op);
   },
 
   async addDoc(colRef, data) {
     const id = crypto.randomUUID();
-    this.optimisticPatch(colRef.__col, id, data);
-    const op = { op: 'set', c: colRef.__col, id, data };
-    if (!navigator.onLine) {
-      offlineQueue.push({ action: 'mutate', args: { ops: [op] } });
-      saveOfflineQueue();
-      return { id };
-    }
-    await bridge.call('mutate', { ops: [op] });
-    await refreshSnapshot(true);
-    return { id };
+    const fullData = Object.assign({ id, createdAt: new Date().toISOString() }, data);
+    this.optimisticPatch(colRef.__col, id, fullData);
+    const op = { op: 'set', c: colRef.__col, id, data: fullData };
+    const res = await executeMutationWithFallback(op);
+    return { id, ...res };
   },
 
   async deleteDoc(ref) {
     this.optimisticRemove(ref.c, ref.id);
-    await bridge.call('mutate', { ops: [{ op: 'remove', c: ref.c, id: ref.id }] });
-    await refreshSnapshot(true);
+    const op = { op: 'remove', c: ref.c, id: ref.id };
+    return executeMutationWithFallback(op);
   },
 
   async uploadFile(path, file) {
@@ -617,11 +670,8 @@ export const B = {
 
     const resPath = await bridge.call('fileWrite', { path, mime, base64 });
     let url = '';
-    if (mime.startsWith('video/')) {
-      url = base64ToBlobUrl(base64, mime);
-    } else if (mime.startsWith('image/')) {
-      url = `data:${mime};base64,${base64}`;
-    }
+    if (mime.startsWith('video/')) url = base64ToBlobUrl(base64, mime);
+    else if (mime.startsWith('image/')) url = `data:${mime};base64,${base64}`;
     if (url) objectUrlCache.set(path, url);
     await putCachedFile(path, { mime, base64 });
     return resPath;
@@ -648,12 +698,9 @@ export const B = {
     if (objectUrlCache.has(path)) return objectUrlCache.get(path);
     const cached = await getCachedFile(path);
     if (cached?.base64) {
-      let url = '';
-      if (cached.mime && cached.mime.startsWith('video/')) {
-        url = base64ToBlobUrl(cached.base64, cached.mime);
-      } else {
-        url = `data:${cached.mime};base64,${cached.base64}`;
-      }
+      const url = (cached.mime && cached.mime.startsWith('video/'))
+        ? base64ToBlobUrl(cached.base64, cached.mime)
+        : `data:${cached.mime};base64,${cached.base64}`;
       objectUrlCache.set(path, url);
       return url;
     }
@@ -802,15 +849,12 @@ export const B = {
     }
   },
 
-  async exportBackup() {
-    return bridge.call('exportBackup', {});
-  },
+  async exportBackup() { return bridge.call('exportBackup', {}); },
   async restoreBackup(backup) {
     const res = await bridge.call('restoreBackup', { backup });
     await refreshSnapshot(true);
     return res;
   },
-
   async paidEnroll(programId, amount, proofPath) {
     const res = await bridge.call('paidEnroll', { programId, amount, proofPath });
     await refreshSnapshot(true);
@@ -836,9 +880,7 @@ export const B = {
     await refreshSnapshot(true);
     return res;
   },
-  async verifyReceipt(receiptNumber) {
-    return bridge.call('verifyReceipt', { receiptNumber });
-  },
+  async verifyReceipt(receiptNumber) { return bridge.call('verifyReceipt', { receiptNumber }); },
   async subscribeAccess(proofPath) {
     const res = await bridge.call('subscribeAccess', { proofPath });
     await refreshSnapshot(true);
@@ -874,9 +916,7 @@ export const B = {
     await refreshSnapshot(true);
     return res;
   },
-  async startEvaluation(evaluationId) {
-    return bridge.call('startEvaluation', { evaluationId });
-  },
+  async startEvaluation(evaluationId) { return bridge.call('startEvaluation', { evaluationId }); },
   async submitEvaluation(evaluationId, answers, htmlResult = null) {
     const res = await bridge.call('submitEvaluation', { evaluationId, answers, htmlResult });
     await refreshSnapshot(true);

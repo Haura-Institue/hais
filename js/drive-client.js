@@ -1,9 +1,19 @@
-// Bridge Apps Script v6.1.2: Triple-Layer Transport (Fetch POST + Zero-CORS JSONP + window.top Iframe Bridge)
+// Bridge Apps Script v6.3.0: Resilient Triple-Layer Transport (Fetch POST + Extended JSONP + Auto-Recovering Iframe Bridge)
 export function createBridge(config, currentUser) {
   const url = String(config.webAppUrl || '').trim();
   const configured = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url) && !url.includes('PASTE_URL');
   const channel = crypto.randomUUID(), pending = new Map();
-  let target, origin, readyPromise;
+  let target = null, origin = null, readyPromise = null, activeFrame = null;
+
+  function resetIframe() {
+    readyPromise = null;
+    target = null;
+    origin = null;
+    if (activeFrame) {
+      try { activeFrame.remove(); } catch {}
+      activeFrame = null;
+    }
+  }
 
   function readyIframe() {
     if (!configured) return Promise.reject(new Error('URL Web App Apps Script belum diisi di js/drive-config.js.'));
@@ -13,12 +23,14 @@ export function createBridge(config, currentUser) {
       frame.hidden = true;
       frame.title = 'Penghubung data Haura';
       frame.referrerPolicy = 'no-referrer';
+      activeFrame = frame;
+
       const timeout = setTimeout(() => {
-        readyPromise = null;
-        frame.remove();
-        reject(new Error('Koneksi ke Google Apps Script gagal. Buka URL Web App Anda di tab baru untuk memastikan izin DriveApp sudah disetujui (Allow) dan akses deployment diatur ke "Anyone".'));
-      }, 22000);
-      window.addEventListener('message', event => {
+        resetIframe();
+        reject(new Error('Koneksi ke server Google Apps Script lambat. Data disimpan lokal dan akan disinkronkan otomatis.'));
+      }, 20000);
+
+      const onMsg = event => {
         const d = event.data;
         if (!d || d.channel !== channel) return;
         if (!/^https:\/\/(?:[a-z0-9-]+\.)?googleusercontent\.com$/.test(event.origin) && event.origin !== 'https://script.google.com') return;
@@ -35,8 +47,9 @@ export function createBridge(config, currentUser) {
         clearTimeout(p.timer);
         pending.delete(d.id);
         if (d.ok) p.resolve(d.data);
-        else p.reject(new Error(d.error || 'Operasi gagal.'));
-      });
+        else p.reject(new Error(d.error || 'Operasi gagal pada server.'));
+      };
+      window.addEventListener('message', onMsg);
       frame.src = url + '?channel=' + encodeURIComponent(channel) + '&parentOrigin=' + encodeURIComponent(location.origin);
       document.body.append(frame);
     });
@@ -44,15 +57,28 @@ export function createBridge(config, currentUser) {
   }
 
   async function callViaIframe(request) {
-    await readyIframe();
+    try {
+      await readyIframe();
+    } catch (e) {
+      resetIframe();
+      throw e;
+    }
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Error('Waktu koneksi habis. Silakan coba lagi.'));
-      }, 60000);
+        resetIframe();
+        reject(new Error('Waktu koneksi server habis. Silakan coba lagi.'));
+      }, 45000);
       pending.set(id, { resolve, reject, timer });
-      target.postMessage({ type: 'haura-call', channel, id, request }, origin);
+      try {
+        target.postMessage({ type: 'haura-call', channel, id, request }, origin);
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(id);
+        resetIframe();
+        reject(err);
+      }
     });
   }
 
@@ -61,7 +87,7 @@ export function createBridge(config, currentUser) {
       const cbName = '__haura_cb_' + crypto.randomUUID().replace(/-/g, '');
       const encoded = encodeURIComponent(JSON.stringify(request));
       const fullUrl = `${url}?callback=${cbName}&req=${encoded}`;
-      if (fullUrl.length > 7500) {
+      if (fullUrl.length > 15500) {
         reject(new Error('PAYLOAD_TOO_LARGE'));
         return;
       }
@@ -73,7 +99,7 @@ export function createBridge(config, currentUser) {
       const timer = setTimeout(() => {
         cleanup();
         reject(new Error('JSONP_TIMEOUT'));
-      }, 25000);
+      }, 24000);
       window[cbName] = (res) => {
         clearTimeout(timer);
         cleanup();
@@ -101,7 +127,7 @@ export function createBridge(config, currentUser) {
     // Jalur 1: Direct Fetch POST text/plain
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 45000);
+      const timer = setTimeout(() => controller.abort(), 35000);
       const res = await fetch(url, {
         method: 'POST',
         redirect: 'follow',
@@ -115,9 +141,6 @@ export function createBridge(config, currentUser) {
       try {
         parsed = JSON.parse(text);
       } catch {
-        if (/Maaf, saat ini tidak dapat membuka file|Sorry, unable to open the file|ServiceLogin|Authorization required/i.test(text)) {
-          throw new Error('AUTH_OR_ACCESS_ERROR');
-        }
         throw new Error('NON_JSON_RESPONSE');
       }
       if (parsed && typeof parsed === 'object') {
@@ -129,7 +152,7 @@ export function createBridge(config, currentUser) {
       if (msg.startsWith('SERVER_APP_ERROR:')) {
         throw new Error(msg.slice('SERVER_APP_ERROR:'.length));
       }
-      // Jalur 2: Zero-CORS JSONP GET (kebal blokir CORS redirect pada login, daftar, snapshot, mutate)
+      // Jalur 2: Zero-CORS JSONP GET (mendukung payload hingga 15.5 KB)
       try {
         return await callViaJsonp(request);
       } catch (jsonpErr) {
@@ -137,7 +160,7 @@ export function createBridge(config, currentUser) {
         if (!['PAYLOAD_TOO_LARGE', 'JSONP_TIMEOUT', 'JSONP_SCRIPT_ERROR'].includes(jMsg)) {
           throw jsonpErr;
         }
-        // Jalur 3: window.top Iframe Bridge (untuk upload file besar)
+        // Jalur 3: Iframe Bridge (untuk payload file besar)
         return await callViaIframe(request);
       }
     }

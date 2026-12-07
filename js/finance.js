@@ -59,17 +59,7 @@ export const HauraFinance = {
     const confirmedPayments = (enr?.payments || []).filter(p => p.status === 'confirmed');
     const pendingPayments = (enr?.payments || []).filter(p => p.status === 'pending');
     const pendingAmount = pendingPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
-    return {
-      billedTotal,
-      paidAmount,
-      remainingBalance,
-      isPaidFull,
-      isDiscountedFull,
-      percentPaid,
-      confirmedPayments,
-      pendingPayments,
-      pendingAmount
-    };
+    return { billedTotal, paidAmount, remainingBalance, isPaidFull, isDiscountedFull, percentPaid, confirmedPayments, pendingPayments, pendingAmount };
   },
   canAccessChat(user, _enrollments = [], isAdmin = false, _settings = {}, serverTimeMs = Date.now()) {
     if (isAdmin) return true;
@@ -82,12 +72,8 @@ export const HauraFinance = {
   },
   checkSubscriptionGate(user, settings = {}, serverTimeMs = Date.now(), isAdmin = false) {
     const gate = settings?.subscriptionGate || {};
-    if (isAdmin || gate.enabled !== true) {
-      return { blocked: false, reason: '', expiresAtMs: Number(user?.accessExpiresAtMs || 0), daysLeft: null };
-    }
-    if (!user) {
-      return { blocked: false, reason: 'guest', expiresAtMs: 0, daysLeft: null };
-    }
+    if (isAdmin || gate.enabled !== true) return { blocked: false, reason: '', expiresAtMs: Number(user?.accessExpiresAtMs || 0), daysLeft: null };
+    if (!user) return { blocked: false, reason: 'guest', expiresAtMs: 0, daysLeft: null };
     const now = Number(serverTimeMs || Date.now());
     const exp = Number(user.accessExpiresAtMs || 0);
     if (user.accessStatus === 'active' && exp > now) {
@@ -117,22 +103,14 @@ export const HauraFinance = {
     if (!Array.isArray(chatPayments)) {
       expenses = chatPayments || [];
       filterProgramId = alkesOrders || 'ALL';
-      chatPayments = [];
-      alkesOrders = [];
-      accessPayments = [];
+      chatPayments = []; alkesOrders = []; accessPayments = [];
     }
     const listEnr = (filterProgramId === 'ALL' ? enrollments : enrollments.filter(e => e.programId === filterProgramId))
       .filter(e => !this.isLegacyFree(e) || e.forcePaidFull);
     const listExp = filterProgramId === 'ALL' ? expenses : expenses.filter(x => x.programId === filterProgramId);
 
-    let totalSubmissions = listEnr.length;
-    let confirmedDpCount = 0;
-    let paidFullCount = 0;
-    let pendingProofCount = 0;
-    let programCashIn = 0;
-    let cashMethodIn = 0;
-    let transferMethodIn = 0;
-    let remainingReceivables = 0;
+    let totalSubmissions = listEnr.length, confirmedDpCount = 0, paidFullCount = 0, pendingProofCount = 0;
+    let programCashIn = 0, cashMethodIn = 0, transferMethodIn = 0, remainingReceivables = 0;
 
     for (const enr of listEnr) {
       const paid = Number(enr.paidAmount || 0);
@@ -150,9 +128,7 @@ export const HauraFinance = {
       }
     }
 
-    let chatCashIn = 0;
-    let alkesCashIn = 0;
-    let accessCashIn = 0;
+    let chatCashIn = 0, alkesCashIn = 0, accessCashIn = 0;
     if (filterProgramId === 'ALL') {
       for (const cp of chatPayments) {
         if (cp.status === 'confirmed') chatCashIn += Number(cp.amount || 0);
@@ -168,10 +144,7 @@ export const HauraFinance = {
       }
     }
 
-    let totalExpense = 0;
-    let bmhp = 0;
-    let alkes = 0;
-    let operasional = 0;
+    let totalExpense = 0, bmhp = 0, alkes = 0, operasional = 0;
     for (const x of listExp) {
       const amt = Number(x.amount || 0);
       totalExpense += amt;
@@ -182,50 +155,23 @@ export const HauraFinance = {
 
     const confirmedCashIn = programCashIn + chatCashIn + alkesCashIn + accessCashIn;
     return {
-      totalSubmissions,
-      confirmedDpCount,
-      paidFullCount,
-      pendingProofCount,
-      programCashIn,
-      cashMethodIn,
-      transferMethodIn,
-      chatCashIn,
-      alkesCashIn,
-      accessCashIn,
-      confirmedCashIn,
-      remainingReceivables,
-      totalExpense,
-      bmhp,
-      alkes,
-      operasional,
+      totalSubmissions, confirmedDpCount, paidFullCount, pendingProofCount,
+      programCashIn, cashMethodIn, transferMethodIn, chatCashIn, alkesCashIn, accessCashIn,
+      confirmedCashIn, remainingReceivables, totalExpense, bmhp, alkes, operasional,
       netCash: confirmedCashIn - totalExpense
     };
   },
   calculateCharityRecap(donations = [], charityConfig = {}) {
-    let confirmedIn = 0;
-    let pendingIn = 0;
-    let distributedOut = 0;
-    let donorCount = 0;
+    let confirmedIn = 0, pendingIn = 0, distributedOut = 0, donorCount = 0;
     for (const d of (donations || [])) {
       const amt = Number(d.amount || 0);
-      if (d.status === 'confirmed') {
-        confirmedIn += amt;
-        donorCount++;
-      } else if (d.status === 'pending') {
-        pendingIn += amt;
-      } else if (d.status === 'distributed') {
-        distributedOut += amt;
-      }
+      if (d.status === 'confirmed') { confirmedIn += amt; donorCount++; }
+      else if (d.status === 'pending') pendingIn += amt;
+      else if (d.status === 'distributed') distributedOut += amt;
     }
     const collected = Math.max(confirmedIn, Number(charityConfig?.totalCollected || 0));
     const distributed = Math.max(distributedOut, Number(charityConfig?.totalDistributed || 0));
-    return {
-      collected,
-      distributed,
-      balance: Math.max(0, collected - distributed),
-      pendingIn,
-      donorCount
-    };
+    return { collected, distributed, balance: Math.max(0, collected - distributed), pendingIn, donorCount };
   },
   buildReceiptHtml(r, settings = {}) {
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
