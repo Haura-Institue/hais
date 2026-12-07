@@ -1,4 +1,4 @@
-const VERSION = 'haura-v6.2.0';
+const VERSION = 'haura-v6.3.0';
 const CACHE = VERSION + '-shell';
 const BASE = new URL('./', self.location.href);
 const FILES = [

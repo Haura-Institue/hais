@@ -8,190 +8,6 @@
 <title>Haura Institute — Center of Medical Excellence</title>
 <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" type="image/png" href="./assets/icons/icon-192.png"><link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="./assets/app.css">
-<style>
-/* Kustomisasi Template & Tampilan Modern Melayang */
-:root{
-  --haura-primary:#082740;
-  --haura-accent:#087b4b;
-  --haura-gold:#c6a44e;
-  --haura-bg:#f3f7fa;
-  --haura-card:#ffffff;
-  --haura-radius:16px;
-}
-body.haura-custom-theme{background:var(--haura-bg) !important;}
-body.haura-custom-theme header{background:var(--haura-primary) !important;}
-body.haura-custom-theme .panel,
-body.haura-custom-theme .card,
-body.haura-custom-theme .feed-card{border-radius:var(--haura-radius) !important;background:var(--haura-card);}
-body.haura-custom-theme .button.navy{background:var(--haura-primary) !important;border-color:var(--haura-primary) !important;}
-body.haura-custom-theme .button.green{background:var(--haura-accent) !important;border-color:var(--haura-accent) !important;}
-body.haura-custom-theme .button.gold{background:var(--haura-gold) !important;border-color:var(--haura-gold) !important;}
-
-/* Tab Navigasi Atas Geser Horizontal (Anti Kepanjangan) */
-#tabs.tabs{
-  display:flex !important;
-  flex-wrap:nowrap !important;
-  overflow-x:auto !important;
-  overflow-y:hidden;
-  gap:8px;
-  padding:8px 10px;
-  margin-bottom:14px;
-  background:rgba(255,255,255,.88);
-  backdrop-filter:blur(10px);
-  -webkit-backdrop-filter:blur(10px);
-  border:1px solid #d8e2e8;
-  border-radius:999px;
-  box-shadow:0 8px 24px rgba(8,39,64,.08);
-  scrollbar-width:none;
-  -ms-overflow-style:none;
-  -webkit-overflow-scrolling:touch;
-}
-#tabs.tabs::-webkit-scrollbar{display:none;}
-#tabs.tabs button[role="tab"]{
-  flex:0 0 auto !important;
-  white-space:nowrap !important;
-  border-radius:999px !important;
-  padding:8px 14px !important;
-  font-size:12.5px !important;
-  font-weight:700;
-}
-
-/* Grid Teman & Kontak Kompak (3 kolom x 3 baris = 9 orang sebelum scroll) */
-.friends-grid-9{
-  display:grid !important;
-  grid-template-columns:repeat(3,minmax(0,1fr)) !important;
-  gap:7px !important;
-  max-height:368px;
-  overflow-y:auto;
-  padding-right:2px;
-}
-.friend-card-mini{
-  background:#fff;
-  border:1px solid #dbe5ec;
-  border-radius:12px;
-  padding:7px 6px;
-  text-align:center;
-  display:flex;
-  flex-direction:column;
-  align-items:center;
-  justify-content:space-between;
-  min-height:112px;
-  box-shadow:0 2px 6px rgba(8,39,64,.04);
-}
-.friend-card-mini .friend-avatar-wrap{position:relative;margin-bottom:3px;}
-.friend-card-mini .friend-avatar{
-  width:36px !important;height:36px !important;border-radius:50%;object-fit:cover;
-  background:#082740;color:#fff;display:flex;align-items:center;justify-content:center;
-  font-size:12px;font-weight:800;
-}
-.friend-card-mini .friend-name{
-  font-size:11px;font-weight:800;color:#082740;line-height:1.2;
-  width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-}
-.friend-card-mini .friend-meta{
-  font-size:9.5px;color:#526878;line-height:1.15;
-  width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-}
-.friend-card-mini .friend-actions{
-  display:flex;gap:3px;justify-content:center;width:100%;margin-top:4px;
-}
-.friend-card-mini .friend-actions .button{
-  padding:2px 6px !important;min-height:22px !important;font-size:10px !important;border-radius:6px !important;
-}
-
-/* Percakapan Melayang Pojok Kanan Bawah */
-.floating-dm-widget{
-  position:fixed;
-  right:16px;
-  bottom:74px;
-  width:340px;
-  max-width:calc(100vw - 24px);
-  z-index:960;
-  background:#fff;
-  border:1.5px solid #cbd5e1;
-  border-radius:18px;
-  box-shadow:0 18px 42px rgba(8,39,64,.24);
-  overflow:hidden;
-  display:flex;
-  flex-direction:column;
-}
-.floating-dm-widget.minimized{
-  width:250px;
-}
-
-/* YouTube Music Premium Floating Mini-App Player */
-.ytm-floating-player{
-  position:fixed;
-  left:16px;
-  bottom:74px;
-  width:330px;
-  max-width:calc(100vw - 24px);
-  z-index:955;
-  background:linear-gradient(145deg,#0f172a,#1e1b4b);
-  color:#fff;
-  border:1px solid rgba(255,255,255,.18);
-  border-radius:18px;
-  box-shadow:0 18px 44px rgba(2,6,23,.45);
-  overflow:hidden;
-}
-.ytm-floating-player.minimized{
-  width:248px;
-  border-radius:999px;
-}
-
-/* Dock Melayang Kompak & Curved di Bawah */
-main#main{padding-bottom:84px;}
-.floating-bottom-dock{
-  position:fixed;
-  left:50%;
-  bottom:12px;
-  transform:translateX(-50%);
-  z-index:940;
-  display:flex;
-  align-items:center;
-  gap:6px;
-  padding:6px 10px;
-  max-width:calc(100vw - 20px);
-  overflow-x:auto;
-  scrollbar-width:none;
-  background:rgba(8,39,64,.90);
-  backdrop-filter:blur(14px);
-  -webkit-backdrop-filter:blur(14px);
-  border:1px solid rgba(255,255,255,.18);
-  border-radius:999px;
-  box-shadow:0 12px 32px rgba(8,39,64,.32);
-}
-.floating-bottom-dock::-webkit-scrollbar{display:none;}
-.dock-pill-btn{
-  flex:0 0 auto;
-  display:inline-flex;
-  align-items:center;
-  gap:5px;
-  border:0;
-  background:rgba(255,255,255,.10);
-  color:#fff;
-  padding:7px 12px;
-  border-radius:999px;
-  font-size:11.5px;
-  font-weight:700;
-  cursor:pointer;
-  white-space:nowrap;
-  transition:background .18s,transform .15s;
-}
-.dock-pill-btn:hover{background:rgba(255,255,255,.22);transform:translateY(-1px);}
-.dock-pill-btn.accent{background:#087b4b;}
-.dock-pill-btn.gold{background:#c6a44e;color:#082740;}
-.dock-credit-tag{
-  flex:0 0 auto;
-  font-size:10.5px;
-  color:rgba(255,255,255,.72);
-  padding:0 6px;
-  white-space:nowrap;
-}
-@media print{
-  .floating-bottom-dock,.floating-dm-widget,.ytm-floating-player{display:none !important;}
-}
-</style>
 <script type="module" src="./js/pwa.js"></script>
 <script type="module" src="./js/app.js"></script>
 </head><body class="haura-custom-theme">
@@ -199,7 +15,7 @@ main#main{padding-bottom:84px;}
 <header>
   <div class="header-inner">
     <a href="#beranda" class="brand" aria-label="Beranda Haura Institute">
-      <img id="header-logo" src="./assets/logo.png" alt="Logo Haura Institute" width="44" height="44">
+      <img id="header-logo" src="./assets/logo.png" alt="Logo Haura Institute" width="40" height="40">
       <span><b id="brand-text">HAURA</b><small>INSTITUTE</small></span>
     </a>
     <nav aria-label="Navigasi utama" class="top-nav-bar">
@@ -213,52 +29,52 @@ main#main{padding-bottom:84px;}
 
 <div id="busy-indicator" class="busy-bar" hidden role="status" aria-live="polite">
   <span class="spinner-dot"></span>
-  <span id="busy-text">Sedang memproses…</span>
+  <span id="busy-text">Memproses…</span>
 </div>
-<div id="network-status" class="notice offline" hidden>Mode offline aktif.</div>
+<div id="network-status" class="notice offline" hidden>Mode offline aktif — perubahan tersimpan lokal.</div>
 <div id="setup-status" class="notice" hidden></div>
 <div id="update-notice" class="notice" hidden>Pembaruan tersedia. <button type="button" id="update-button" class="button small">Perbarui</button></div>
 
 <main id="main" tabindex="-1">
   <section id="landing-view" class="container">
-    <div id="top-banner-slider" class="banner-slider" hidden aria-label="Galeri Haura Institute">
+    <div id="top-banner-slider" class="banner-slider" hidden aria-label="Sorotan Haura Institute">
       <div id="banner-track" class="banner-track"></div>
-      <button type="button" class="banner-nav prev" data-action="banner-prev" aria-label="Slide sebelumnya">‹</button>
-      <button type="button" class="banner-nav next" data-action="banner-next" aria-label="Slide berikutnya">›</button>
+      <button type="button" class="banner-nav prev" data-action="banner-prev" aria-label="Sebelumnya">‹</button>
+      <button type="button" class="banner-nav next" data-action="banner-next" aria-label="Berikutnya">›</button>
       <div id="banner-dots" class="banner-dots"></div>
     </div>
     <div class="hero">
       <div class="hero-copy">
         <span class="eyebrow">CENTER OF MEDICAL EXCELLENCE</span>
         <h1 id="hero-title">Tumbuh bersama.<br><em>Merawat lebih baik.</em></h1>
-        <p id="hero-description">Pelatihan keperawatan, komunitas Hai Link, modul digital bersuara, konsultasi klinis, dan bimbingan kompetensi dalam satu portal terpadu.</p>
+        <p id="hero-description">Platform terpadu pelatihan klinis, sertifikasi terverifikasi QR, modul audio, dan jejaring profesional keperawatan.</p>
         <div class="actions">
-          <button type="button" class="button gold" data-action="register">Daftar</button>
-          <button type="button" class="button outline" data-action="login">Masuk</button>
+          <button type="button" class="button gold" data-action="register">Daftar Akun</button>
+          <button type="button" class="button outline" data-action="login">Masuk Portal</button>
           <button type="button" class="button light" data-action="open-charity">Celengan Amal</button>
         </div>
-        <p class="hero-note">Terintegrasi · Cepat · Responsif Otomatis (HP, Tablet & Laptop)</p>
+        <p class="hero-note">Terintegrasi · Cepat · Responsif (Web & Android APK)</p>
       </div>
       <div class="hero-visual" id="hero-visual-box">
-        <img id="hero-logo" src="./assets/logo.png" alt="Haura Institute" width="240" height="240">
-        <video id="hero-video" autoplay loop controls muted playsinline preload="metadata" hidden style="width:100%;max-height:310px;border-radius:12px;background:#082740;object-fit:cover"></video>
+        <img id="hero-logo" src="./assets/logo.png" alt="Haura Institute" width="200" height="200">
+        <video id="hero-video" autoplay loop controls muted playsinline preload="metadata" hidden style="width:100%;max-height:290px;border-radius:12px;background:#082740;object-fit:cover"></video>
         <iframe id="hero-iframe" title="Video Haura Institute" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen hidden style="width:100%;aspect-ratio:16/9;border:0;border-radius:12px"></iframe>
         <span class="visual-caption">HAURA INSTITUTE<br><small>Pendidikan & Pengembangan Keperawatan</small></span>
       </div>
     </div>
     <div class="section-heading" id="katalog">
-      <div><span class="eyebrow green">PROGRAM & INFORMASI</span><h2>Pelatihan & pengumuman terbaru</h2></div>
+      <div><span class="eyebrow green">PROGRAM & INFORMASI</span><h2>Pelatihan & Pengumuman</h2></div>
       <span class="pill">Portal Resmi</span>
     </div>
     <div class="landing-grid">
-      <section class="panel"><div class="panel-heading"><h2>Program Pelatihan</h2><span>01</span></div><div id="public-programs"><p class="empty">Memuat katalog…</p></div></section>
-      <section class="panel"><div class="panel-heading"><h2>Pengumuman & Berita</h2><span>02</span></div><div id="public-news"><p class="empty">Belum ada berita terbaru.</p></div></section>
+      <section class="panel"><div class="panel-heading"><h2>Program Pelatihan</h2><span>01</span></div><div id="public-programs"><p class="empty">Memuat program…</p></div></section>
+      <section class="panel"><div class="panel-heading"><h2>Pengumuman</h2><span>02</span></div><div id="public-news"><p class="empty">Belum ada pengumuman.</p></div></section>
     </div>
-    <section id="public-charity" class="panel" style="margin-top:20px" hidden></section>
+    <section id="public-charity" class="panel" style="margin-top:18px" hidden></section>
     <div class="feature-grid">
-      <article><b>01 / Pelatihan & Sertifikasi</b><p>Pelatihan klinis terakreditasi, pendampingan PMK, serta sertifikat resmi 2 lembar berverifikasi QR.</p></article>
-      <article><b>02 / Komunitas Hai Link</b><p>Jejaring profesional antar anggota, berbagi informasi klinis, story harian, dan pesan langsung.</p></article>
-      <article><b>03 / Modul Suara & PO Alkes</b><p>Modul digital interaktif dengan pembaca suara (Text-to-Voice), evaluasi daring, konsultasi SBAR, dan PO alkes.</p></article>
+      <article><b>01 / Pelatihan & Sertifikasi</b><p>Workshop klinis terstruktur dengan sertifikat 2 halaman berverifikasi QR.</p></article>
+      <article><b>02 / Komunitas Hai Link</b><p>Jejaring sejawat, story harian, pesan langsung, dan integrasi WhatsApp.</p></article>
+      <article><b>03 / Modul Audio & SBAR</b><p>E-book interaktif pembaca suara, evaluasi daring, dan konsultasi SBAR.</p></article>
     </div>
   </section>
 
@@ -271,21 +87,21 @@ main#main{padding-bottom:84px;}
   </section>
 </main>
 
-<!-- Dock Melayang Kompak & Curved (Pengganti Footer Besar) -->
-<div class="floating-bottom-dock" role="navigation" aria-label="Akses Cepat Haura Institute">
+<!-- Dock Melayang Kompak -->
+<div class="floating-bottom-dock" role="navigation" aria-label="Akses Cepat">
   <span class="dock-credit-tag">Haura · by : ahmad fd</span>
-  <button type="button" class="dock-pill-btn" data-action="quick-books">📖 Buku & Modul</button>
-  <button type="button" class="dock-pill-btn" data-action="verify-receipt-modal">🧾 Cek Kuitansi</button>
-  <button type="button" class="dock-pill-btn" data-action="verify-cert-modal">🏅 Cek Sertifikat</button>
-  <button type="button" class="dock-pill-btn accent" data-action="quick-consult">🩺 Konsultasi</button>
+  <button type="button" class="dock-pill-btn" data-action="quick-books">📖 Modul</button>
+  <button type="button" class="dock-pill-btn" data-action="verify-receipt-modal">🧾 Kuitansi</button>
+  <button type="button" class="dock-pill-btn" data-action="verify-cert-modal">🏅 Sertifikat</button>
+  <button type="button" class="dock-pill-btn accent" data-action="quick-consult">🩺 SBAR</button>
   <button type="button" class="dock-pill-btn gold" data-action="open-ytm-player">🎵 YT Music</button>
-  <button type="button" class="dock-pill-btn" data-action="install-help">📲 Instal</button>
+  <button type="button" class="dock-pill-btn" data-action="install-help">📲 APK</button>
 </div>
 
-<!-- Widget Percakapan Melayang Pojok Kanan Bawah -->
+<!-- Widget Percakapan Melayang -->
 <div id="floating-dm-container"></div>
 
-<!-- Pemutar Musik YouTube Music Premium Melayang (Bisa Minimize) -->
+<!-- Pemutar YouTube Music Melayang (Pencarian & Minimize) -->
 <div id="ytm-player-container"></div>
 
 <dialog id="modal" aria-labelledby="modal-title">
@@ -298,28 +114,28 @@ main#main{padding-bottom:84px;}
 
 <div id="ebook-reader" style="display:none;position:fixed;inset:0;z-index:9999;background:#0f172a;flex-direction:column">
   <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#082740;color:#fff;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(255,255,255,.15)">
-    <div style="display:flex;align-items:center;gap:8px;min-width:160px;flex:1">
-      <b id="ebook-reader-title" style="font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Modul Digital</b>
+    <div style="display:flex;align-items:center;gap:8px;min-width:150px;flex:1">
+      <b id="ebook-reader-title" style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Modul Digital</b>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
       <button type="button" id="tts-play-btn" class="button small gold" data-action="tts-toggle">🔊 Baca Suara</button>
       <button type="button" id="tts-pause-btn" class="button small light" data-action="tts-pause" hidden>⏸ Jeda</button>
       <button type="button" id="tts-stop-btn" class="button small danger" data-action="tts-stop" hidden>⏹ Stop</button>
-      <select id="tts-rate" aria-label="Kecepatan suara" style="padding:5px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:34px;width:auto">
+      <select id="tts-rate" aria-label="Kecepatan suara" style="padding:4px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:32px;width:auto">
         <option value="0.85">0.85x</option>
         <option value="1" selected>1.0x</option>
         <option value="1.15">1.15x</option>
         <option value="1.35">1.35x</option>
       </select>
-      <select id="tts-voice" aria-label="Pilih suara" style="max-width:175px;padding:5px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:34px;width:auto">
-        <option value="">Suara Indonesia Otomatis</option>
+      <select id="tts-voice" aria-label="Pilih suara" style="max-width:165px;padding:4px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:32px;width:auto">
+        <option value="">Suara Indonesia</option>
       </select>
       <button type="button" id="ebook-order-physical-btn" class="button small green" data-action="order-physical-from-reader" hidden>Pesan Cetak</button>
       <button type="button" class="button small light" data-action="toggle-fullscreen-ebook">Layar Penuh</button>
       <button type="button" class="button small danger" data-action="close-ebook">Tutup ✕</button>
     </div>
   </div>
-  <div id="tts-status-bar" style="display:none;background:#1e293b;color:#f8fafc;padding:6px 14px;font-size:12.5px;border-bottom:1px solid #334155"></div>
+  <div id="tts-status-bar" style="display:none;background:#1e293b;color:#f8fafc;padding:6px 14px;font-size:12px;border-bottom:1px solid #334155"></div>
   <iframe id="ebook-reader-frame" title="Pembaca Modul Digital" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" style="flex:1;width:100%;height:100%;border:0;background:#fff"></iframe>
 </div>
 
