@@ -1,4 +1,4 @@
-// Bridge Apps Script v6.3.0: Resilient Triple-Layer Transport (Fetch POST + Extended JSONP + Auto-Recovering Iframe Bridge)
+// Bridge Apps Script v6.4.0: Resilient Triple-Layer Transport (Fetch POST + Safe JSONP + Auto-Recovering Iframe Bridge)
 export function createBridge(config, currentUser) {
   const url = String(config.webAppUrl || '').trim();
   const configured = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url) && !url.includes('PASTE_URL');
@@ -22,7 +22,7 @@ export function createBridge(config, currentUser) {
       const frame = document.createElement('iframe');
       frame.hidden = true;
       frame.title = 'Penghubung data Haura';
-      frame.referrerPolicy = 'no-referrer';
+      frame.referrerPolicy = 'origin';
       activeFrame = frame;
 
       const timeout = setTimeout(() => {
@@ -87,7 +87,8 @@ export function createBridge(config, currentUser) {
       const cbName = '__haura_cb_' + crypto.randomUUID().replace(/-/g, '');
       const encoded = encodeURIComponent(JSON.stringify(request));
       const fullUrl = `${url}?callback=${cbName}&req=${encoded}`;
-      if (fullUrl.length > 15500) {
+      // Batas aman URL GET di Android WebView & Chrome agar tidak terpotong
+      if (fullUrl.length > 4200) {
         reject(new Error('PAYLOAD_TOO_LARGE'));
         return;
       }
@@ -99,7 +100,7 @@ export function createBridge(config, currentUser) {
       const timer = setTimeout(() => {
         cleanup();
         reject(new Error('JSONP_TIMEOUT'));
-      }, 24000);
+      }, 22000);
       window[cbName] = (res) => {
         clearTimeout(timer);
         cleanup();
@@ -152,7 +153,7 @@ export function createBridge(config, currentUser) {
       if (msg.startsWith('SERVER_APP_ERROR:')) {
         throw new Error(msg.slice('SERVER_APP_ERROR:'.length));
       }
-      // Jalur 2: Zero-CORS JSONP GET (mendukung payload hingga 15.5 KB)
+      // Jalur 2: Zero-CORS JSONP GET (untuk payload ringkas <= 4.2 KB)
       try {
         return await callViaJsonp(request);
       } catch (jsonpErr) {
@@ -160,7 +161,7 @@ export function createBridge(config, currentUser) {
         if (!['PAYLOAD_TOO_LARGE', 'JSONP_TIMEOUT', 'JSONP_SCRIPT_ERROR'].includes(jMsg)) {
           throw jsonpErr;
         }
-        // Jalur 3: Iframe Bridge (untuk payload file besar)
+        // Jalur 3: Iframe Bridge (untuk payload pelatihan lengkap / file besar)
         return await callViaIframe(request);
       }
     }
