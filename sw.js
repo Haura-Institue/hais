@@ -1,72 +1,112 @@
-const VERSION = 'haura-v6.3.0';
-const CACHE = VERSION + '-shell';
-const BASE = new URL('./', self.location.href);
-const FILES = [
-  "./",
-  "index.html",
-  "assets/app.css",
-  "assets/logo.png",
-  "manifest.webmanifest",
-  "js/app.js",
-  "js/finance.js",
-  "js/pwa.js",
-  "js/backend.js",
-  "js/drive-config.js",
-  "js/drive-client.js",
-  "assets/icons/icon-192.png",
-  "assets/icons/apple-touch-icon.png",
-  "assets/icons/icon-512.png",
-  "assets/icons/maskable-192.png",
-  "assets/icons/maskable-512.png"
-].map(path => new URL(path, BASE).href);
-const PUBLIC = new Set(FILES);
+// HAURA INSTITUTE v6.4.0 — Service Worker (Offline-First + Instant Cache Refresh + External API Bypass)
+const VERSION = 'haura-v6.4.0';
+
+const CORE_ASSETS = [
+  './',
+  './index.html',
+  './assets/app.css',
+  './assets/logo.png',
+  './js/app.js',
+  './js/backend.js',
+  './js/drive-client.js',
+  './js/drive-config.js',
+  './js/finance.js',
+  './js/pwa.js'
+];
+
+const OPTIONAL_ASSETS = [
+  './manifest.webmanifest',
+  './manifest.json'
+];
+
+// Host eksternal (Apps Script, YouTube Music, Piped/Invidious) langsung lewat jaringan tanpa di-cache SW
+const BYPASS_HOSTS = [
+  'script.google.com',
+  'googleusercontent.com',
+  'youtube.com',
+  'youtube-nocookie.com',
+  'ytimg.com',
+  'piped',
+  'invidious',
+  'inv.nadeko.net',
+  'artemislena.eu'
+];
 
 self.addEventListener('install', event => {
-  self.skipWaiting();
   event.waitUntil((async () => {
-    const cache = await caches.open(CACHE);
-    for (const fileUrl of FILES) {
-      try { await cache.add(fileUrl); } catch (_) {}
-    }
+    const cache = await caches.open(VERSION);
+    await Promise.allSettled(
+      [...CORE_ASSETS, ...OPTIONAL_ASSETS].map(url =>
+        cache.add(new Request(url, { cache: 'reload' })).catch(() => null)
+      )
+    );
+    await self.skipWaiting();
   })());
-});
-
-self.addEventListener('message', event => {
-  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) {
-      if (key.startsWith('haura-') && key !== CACHE) await caches.delete(key);
-    }
+    const keys = await caches.keys();
+    await Promise.all(
+      keys.filter(key => key !== VERSION).map(key => caches.delete(key))
+    );
     await self.clients.claim();
   })());
 });
 
+self.addEventListener('message', event => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', event => {
-  const req = event.request, url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== BASE.origin || !url.pathname.startsWith(BASE.pathname)) return;
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+
+  // Lewati API server & streaming agar data selalu real-time
+  if (BYPASS_HOSTS.some(host => url.hostname.includes(host))) {
+    return;
+  }
+
+  // Navigasi halaman (index.html): Network-First dengan fallback offline
   if (req.mode === 'navigate') {
     event.respondWith((async () => {
-      const cache = await caches.open(CACHE);
-      const cached = await cache.match(new URL('index.html', BASE).href);
-      const networkFetch = fetch(req).then(res => {
-        if (res && res.ok) cache.put(new URL('index.html', BASE).href, res.clone());
-        return res;
-      }).catch(() => cached);
-      return cached || networkFetch;
+      try {
+        const networkRes = await fetch(req);
+        if (networkRes && networkRes.ok) {
+          const cache = await caches.open(VERSION);
+          cache.put('./index.html', networkRes.clone()).catch(() => {});
+        }
+        return networkRes;
+      } catch {
+        const cached = await caches.match('./index.html') || await caches.match('./');
+        return cached || new Response('Anda sedang offline. Silakan periksa koneksi internet.', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
+      }
     })());
     return;
   }
-  if (!PUBLIC.has(url.href)) return;
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const stored = await cache.match(req);
-    const networkFetch = fetch(req).then(res => {
-      if (res && res.ok && res.type === 'basic') cache.put(req, res.clone());
-      return res;
-    }).catch(() => stored);
-    return stored || networkFetch;
-  })());
+
+  // Aset lokal (JS, CSS, Gambar, Font): Stale-While-Revalidate (cepat & tetap update otomatis)
+  if (url.origin === self.location.origin) {
+    event.respondWith((async () => {
+      const cache = await caches.open(VERSION);
+      const cached = await cache.match(req);
+
+      const fetchPromise = fetch(req).then(networkRes => {
+        if (networkRes && networkRes.ok) {
+          cache.put(req, networkRes.clone()).catch(() => {});
+        }
+        return networkRes;
+      }).catch(() => null);
+
+      return cached || (await fetchPromise) || new Response('', { status: 504 });
+    })());
+  }
 });
