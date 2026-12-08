@@ -1,4 +1,4 @@
-// Backend client v6.3.0 — Guaranteed Mutation Persistence + Local Overrides Guard + Hybrid Offline-First
+// Backend client v6.4.0 — Guaranteed Mutation Persistence + Diff-Guarded Snapshots + Full Biodata Registration
 import { createBridge, revive, selectRows } from './drive-client.js';
 import { driveConfig } from './drive-config.js';
 
@@ -20,6 +20,7 @@ let currentRev = 0;
 let serverOffsetMs = 0;
 let onlineUidsMap = {};
 let dbConnectedFlag = false;
+let lastSnapshotFingerprint = '';
 
 try {
   const cachedSnap = JSON.parse(localStorage.getItem(SNAP_CACHE_KEY) || 'null');
@@ -42,7 +43,7 @@ try {
 } catch {}
 
 function saveOfflineQueue() {
-  try { localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue.slice(-80))); } catch {}
+  try { localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(offlineQueue.slice(-100))); } catch {}
 }
 
 function saveLocalOverrides() {
@@ -71,7 +72,8 @@ function applyLocalOverridesToSnapshot(raw) {
   let changed = false;
   for (const [key, entry] of Object.entries(localOverrides)) {
     const isQueued = queuedKeys.has(key);
-    const isFresh = (now - Number(entry.ts || 0)) < 45000;
+    // Pertahankan override lokal selama 3 menit (180.000 ms) agar tidak tertimpa cache Google Drive
+    const isFresh = (now - Number(entry.ts || 0)) < 180000;
     if (!isQueued && !isFresh) {
       delete localOverrides[key];
       changed = true;
@@ -125,8 +127,20 @@ function saveSession(next) {
   notifyAuth();
 }
 
-function persistSnapshot(raw) {
-  if (!raw || typeof raw !== 'object') return;
+function computeSnapshotFingerprint(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const clone = { ...raw };
+  delete clone.__serverTime;
+  delete clone.notModified;
+  try {
+    return JSON.stringify(clone);
+  } catch {
+    return String(Date.now());
+  }
+}
+
+function persistSnapshot(raw, forceNotify = false) {
+  if (!raw || typeof raw !== 'object') return false;
   applyLocalOverridesToSnapshot(raw);
   snapshotData = raw;
   if (raw.rev) currentRev = Number(raw.rev);
@@ -134,6 +148,13 @@ function persistSnapshot(raw) {
   try {
     localStorage.setItem(SNAP_CACHE_KEY, JSON.stringify(raw));
   } catch {}
+
+  const nextFp = computeSnapshotFingerprint(raw);
+  if (!forceNotify && nextFp === lastSnapshotFingerprint) {
+    return false; // Tidak ada perubahan data nyata -> cegah re-render & scroll jump!
+  }
+  lastSnapshotFingerprint = nextFp;
+  return true;
 }
 
 function notifySnapListeners() {
@@ -261,12 +282,12 @@ async function refreshSnapshot(forceFull = false) {
       dbConnectedFlag = true;
       if (data?.notModified) {
         if (data.__serverTime) serverOffsetMs = Number(data.__serverTime) - Date.now();
-        notifySnapListeners();
+        // Tidak ada perubahan di server -> JANGAN panggil notifySnapListeners() agar scroll tidak melompat!
         return snapshotData;
       }
       if (data) {
-        persistSnapshot(data);
-        notifySnapListeners();
+        const hasChanges = persistSnapshot(data, false);
+        if (hasChanges) notifySnapListeners();
       }
       return snapshotData;
     } finally {
@@ -279,7 +300,7 @@ async function refreshSnapshot(forceFull = false) {
 let pollHandle = null;
 function startPolling() {
   if (pollHandle) return;
-  const interval = Number(driveConfig.pollMs || 18000);
+  const interval = Number(driveConfig.pollMs || 25000);
   pollHandle = setInterval(() => {
     if (document.visibilityState === 'visible' && navigator.onLine) {
       flushOfflineQueue().catch(() => {});
@@ -310,7 +331,7 @@ async function flushOfflineQueue() {
     try {
       await bridge.call(item.action, item.args);
       for (const op of (item?.args?.ops || [])) {
-        if (op?.c && op?.id) clearLocalOverride(op.c, op.id);
+        if (op?.c && op?.id) recordLocalOverride(op.c, op.id, op.data || {}, op.op === 'remove');
       }
     } catch {
       offlineQueue.push(item);
@@ -390,12 +411,12 @@ function openAccountModal(mode = 'login') {
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:10020;background:rgba(8,39,64,.65);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px';
     const box = document.createElement('div');
-    box.style.cssText = 'background:#fff;border-radius:16px;width:100%;max-width:430px;max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.35);color:#123044';
+    box.style.cssText = 'background:#fff;border-radius:16px;width:100%;max-width:440px;max-height:92vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.35);color:#123044';
 
     const renderForm = () => {
       const titleText = curMode === 'register' ? 'Daftar Akun Baru' : curMode === 'change' ? 'Ganti Password' : 'Masuk Portal';
       box.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#082740;color:#fff;position:sticky;top:0">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#082740;color:#fff;position:sticky;top:0;z-index:2">
           <strong style="font-size:15px">${escHtml(titleText)}</strong>
           <button type="button" id="haura-acc-close" aria-label="Tutup" style="background:none;border:0;color:#fff;font-size:22px;cursor:pointer;line-height:1">×</button>
         </div>
@@ -408,10 +429,11 @@ function openAccountModal(mode = 'login') {
           ` : ''}
           <form id="haura-native-acc-form">
             ${curMode === 'register' ? `
-              <div class="field"><label>Nama Lengkap & Gelar</label><input name="fullName" placeholder="Ns. Nama Lengkap, S.Kep." required></div>
+              <div class="field"><label>Nama Lengkap &amp; Gelar</label><input name="fullName" placeholder="Ns. Nama Lengkap, S.Kep." required></div>
               <div class="field"><label>Nomor WhatsApp</label><input name="phone" type="tel" placeholder="081234567890" required></div>
-              <div class="field"><label>Institusi / Kampus / RS</label><input name="institution" placeholder="UNIQHBA / RSUD Provinsi NTB" required></div>
-              <div class="field"><label>Angkatan / Batch</label><input name="batch" placeholder="Angkatan 6"></div>
+              <div class="field"><label>Instansi Asal (Kampus / RS / Puskesmas)</label><input name="institution" placeholder="Contoh: RSUD Provinsi NTB / UNIQHBA" required></div>
+              <div class="field"><label>Alamat Lengkap / Domisili</label><textarea name="address" rows="2" placeholder="Dusun/Jalan, Desa/Kelurahan, Kecamatan, Kabupaten/Kota" required></textarea></div>
+              <div class="field"><label>Angkatan / Batch</label><input name="batch" placeholder="Angkatan 7"></div>
             ` : ''}
             ${curMode !== 'change' ? `
               <div class="field"><label>Email</label><input name="email" type="email" placeholder="nama@email.com" required></div>
@@ -452,6 +474,7 @@ function openAccountModal(mode = 'login') {
             fullName: fd.get('fullName') || '',
             phone: fd.get('phone') || '',
             institution: fd.get('institution') || '',
+            address: fd.get('address') || '',
             batch: fd.get('batch') || '',
             email: fd.get('email') || '',
             password: fd.get('password') || '',
@@ -501,19 +524,26 @@ async function executeMutationWithFallback(op) {
   }
   try {
     await bridge.call('mutate', { ops: [op] });
-    // Jika op patch gagal karena dokumen belum ada di Drive, coba fallback 'set'
-    clearLocalOverride(op.c, op.id);
     recordLocalOverride(op.c, op.id, op.data || {}, op.op === 'remove');
-    refreshSnapshot(true).catch(() => {});
+    setTimeout(() => { refreshSnapshot(true).catch(() => {}); }, 1200);
     return { synced: true };
   } catch (err) {
-    // Jika error aplikasi eksplisit dari server (misal izin ditolak), lempar agar user tahu
     const msg = String(err?.message || '');
+    // Jika error izin eksplisit, beritahu pengguna
     if (/Izin ditolak|Akses ditolak|Sesi berakhir|Sesi tidak valid/i.test(msg)) {
       clearLocalOverride(op.c, op.id);
       throw err;
     }
-    // Jika error jaringan/CORS/timeout WebView, simpan ke antrean sinkronisasi lokal agar data tidak hilang!
+    // Jika op patch gagal karena dokumen belum ada di server, coba fallback 'set'
+    if (op.op === 'patch') {
+      try {
+        const setOp = { op: 'set', c: op.c, id: op.id, data: { id: op.id, ...(op.data || {}) } };
+        await bridge.call('mutate', { ops: [setOp] });
+        recordLocalOverride(op.c, op.id, setOp.data, false);
+        return { synced: true };
+      } catch {}
+    }
+    // Simpan ke antrean sinkronisasi lokal agar penambahan/perubahan pelatihan tidak pernah hilang
     offlineQueue.push({ action: 'mutate', args: { ops: [op] } });
     saveOfflineQueue();
     return { queued: true, warning: msg };
@@ -611,33 +641,35 @@ export const B = {
     } else {
       snapshotData[c].push(Object.assign({ id }, patch));
     }
-    persistSnapshot(snapshotData);
+    persistSnapshot(snapshotData, true);
     notifySnapListeners();
   },
 
   optimisticRemove(c, id) {
     if (!snapshotData || !Array.isArray(snapshotData[c])) return;
     snapshotData[c] = snapshotData[c].filter(x => x.id !== id);
-    persistSnapshot(snapshotData);
+    persistSnapshot(snapshotData, true);
     notifySnapListeners();
   },
 
   async setDoc(ref, data, opts = {}) {
-    this.optimisticPatch(ref.c, ref.id, data);
-    const op = { op: opts.merge ? 'patch' : 'set', c: ref.c, id: ref.id, data };
+    const existing = snapshotData?.[ref.c]?.find(x => x.id === ref.id) || {};
+    const merged = opts.merge ? Object.assign({}, existing, data, { id: ref.id }) : Object.assign({ id: ref.id }, data);
+    this.optimisticPatch(ref.c, ref.id, merged);
+    const op = { op: 'set', c: ref.c, id: ref.id, data: merged };
     return executeMutationWithFallback(op);
   },
 
   async updateDoc(ref, data) {
-    this.optimisticPatch(ref.c, ref.id, data);
     const existing = snapshotData?.[ref.c]?.find(x => x.id === ref.id) || {};
     const mergedData = Object.assign({}, existing, data, { id: ref.id });
+    this.optimisticPatch(ref.c, ref.id, mergedData);
     const op = { op: 'set', c: ref.c, id: ref.id, data: mergedData };
     return executeMutationWithFallback(op);
   },
 
   async addDoc(colRef, data) {
-    const id = crypto.randomUUID();
+    const id = 'PRG-' + crypto.randomUUID().slice(0, 12);
     const fullData = Object.assign({ id, createdAt: new Date().toISOString() }, data);
     this.optimisticPatch(colRef.__col, id, fullData);
     const op = { op: 'set', c: colRef.__col, id, data: fullData };
@@ -840,7 +872,7 @@ export const B = {
         }
       });
       if (hasUnread) {
-        persistSnapshot(snapshotData);
+        persistSnapshot(snapshotData, true);
         notifySnapListeners();
       }
     }
