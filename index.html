@@ -1,144 +1,178 @@
 <!doctype html>
-<html lang="id"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#082740"><meta name="description" content="Haura Institute — Center of Medical Excellence.">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="Haura Institute">
-<meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://script.google.com https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; connect-src 'self' blob: data: https:; media-src 'self' https: blob: data:; frame-src 'self' blob: data: https:; object-src 'none'; base-uri 'self'; form-action 'self'">
-<title>Haura Institute — Center of Medical Excellence</title>
-<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" type="image/png" href="./assets/icons/icon-192.png"><link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./assets/app.css">
-<script type="module" src="./js/pwa.js"></script>
-<script type="module" src="./js/app.js"></script>
-</head><body class="haura-custom-theme">
-<a class="skip" href="#main">Lewati navigasi</a>
-<header>
-  <div class="header-inner">
-    <a href="#beranda" class="brand" aria-label="Beranda Haura Institute">
-      <img id="header-logo" src="./assets/logo.png" alt="Logo Haura Institute" width="40" height="40">
-      <span><b id="brand-text">HAURA</b><small>INSTITUTE</small></span>
-    </a>
-    <nav aria-label="Navigasi utama" class="top-nav-bar">
-      <div id="auth-nav">
-        <button type="button" class="button ghost compact" data-action="login">Masuk</button>
-        <button type="button" class="button light compact" data-action="register">Daftar</button>
-      </div>
-    </nav>
-  </div>
-</header>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#082740">
+  <meta name="description" content="Haura Institute — Center of Medical Excellence.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Haura Institute">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://script.google.com https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; connect-src 'self' blob: data: https:; media-src 'self' https: blob: data:; frame-src 'self' blob: data: https:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>Haura Institute — Center of Medical Excellence</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" href="./assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./assets/app.css">
+  <script type="module" src="./js/pwa.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</head>
+<body class="haura-custom-theme">
+  <a class="skip" href="#main">Lewati navigasi</a>
 
-<div id="busy-indicator" class="busy-bar" hidden role="status" aria-live="polite">
-  <span class="spinner-dot"></span>
-  <span id="busy-text">Memproses…</span>
-</div>
-<div id="network-status" class="notice offline" hidden>Mode offline aktif — perubahan tersimpan lokal.</div>
-<div id="setup-status" class="notice" hidden></div>
-<div id="update-notice" class="notice" hidden>Pembaruan tersedia. <button type="button" id="update-button" class="button small">Perbarui</button></div>
-
-<main id="main" tabindex="-1">
-  <section id="landing-view" class="container">
-    <div id="top-banner-slider" class="banner-slider" hidden aria-label="Sorotan Haura Institute">
-      <div id="banner-track" class="banner-track"></div>
-      <button type="button" class="banner-nav prev" data-action="banner-prev" aria-label="Sebelumnya">‹</button>
-      <button type="button" class="banner-nav next" data-action="banner-next" aria-label="Berikutnya">›</button>
-      <div id="banner-dots" class="banner-dots"></div>
-    </div>
-    <div class="hero">
-      <div class="hero-copy">
-        <span class="eyebrow">CENTER OF MEDICAL EXCELLENCE</span>
-        <h1 id="hero-title">Tumbuh bersama.<br><em>Merawat lebih baik.</em></h1>
-        <p id="hero-description">Platform terpadu pelatihan klinis, sertifikasi terverifikasi QR, modul audio, dan jejaring profesional keperawatan.</p>
-        <div class="actions">
-          <button type="button" class="button gold" data-action="register">Daftar Akun</button>
-          <button type="button" class="button outline" data-action="login">Masuk Portal</button>
-          <button type="button" class="button light" data-action="open-charity">Celengan Amal</button>
+  <header class="exec-header">
+    <div class="header-inner">
+      <a href="#beranda" class="brand" aria-label="Beranda Haura Institute">
+        <img id="header-logo" src="./assets/logo.png" alt="Logo Haura Institute" width="40" height="40">
+        <span>
+          <b id="brand-text">HAURA</b>
+          <small>INSTITUTE</small>
+        </span>
+      </a>
+      <nav aria-label="Navigasi utama" class="top-nav-bar">
+        <div id="auth-nav">
+          <button type="button" class="button ghost compact" data-action="login">Masuk</button>
+          <button type="button" class="button light compact" data-action="register">Daftar</button>
         </div>
-        <p class="hero-note">Terintegrasi · Cepat · Responsif (Web & Android APK)</p>
-      </div>
-      <div class="hero-visual" id="hero-visual-box">
-        <img id="hero-logo" src="./assets/logo.png" alt="Haura Institute" width="200" height="200">
-        <video id="hero-video" autoplay loop controls muted playsinline preload="metadata" hidden style="width:100%;max-height:290px;border-radius:12px;background:#082740;object-fit:cover"></video>
-        <iframe id="hero-iframe" title="Video Haura Institute" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen hidden style="width:100%;aspect-ratio:16/9;border:0;border-radius:12px"></iframe>
-        <span class="visual-caption">HAURA INSTITUTE<br><small>Pendidikan & Pengembangan Keperawatan</small></span>
-      </div>
+      </nav>
     </div>
-    <div class="section-heading" id="katalog">
-      <div><span class="eyebrow green">PROGRAM & INFORMASI</span><h2>Pelatihan & Pengumuman</h2></div>
-      <span class="pill">Portal Resmi</span>
-    </div>
-    <div class="landing-grid">
-      <section class="panel"><div class="panel-heading"><h2>Program Pelatihan</h2><span>01</span></div><div id="public-programs"><p class="empty">Memuat program…</p></div></section>
-      <section class="panel"><div class="panel-heading"><h2>Pengumuman</h2><span>02</span></div><div id="public-news"><p class="empty">Belum ada pengumuman.</p></div></section>
-    </div>
-    <section id="public-charity" class="panel" style="margin-top:18px" hidden></section>
-    <div class="feature-grid">
-      <article><b>01 / Pelatihan & Sertifikasi</b><p>Workshop klinis terstruktur dengan sertifikat 2 halaman berverifikasi QR.</p></article>
-      <article><b>02 / Komunitas Hai Link</b><p>Jejaring sejawat, story harian, pesan langsung, dan integrasi WhatsApp.</p></article>
-      <article><b>03 / Modul Audio & SBAR</b><p>E-book interaktif pembaca suara, evaluasi daring, dan konsultasi SBAR.</p></article>
-    </div>
-  </section>
+  </header>
 
-  <section id="subscription-lock-view" class="container" hidden></section>
-
-  <section id="portal-view" class="container" hidden>
-    <div id="portal-heading"></div>
-    <nav id="tabs" class="tabs" aria-label="Menu utama"></nav>
-    <div id="portal-content" class="panel workspace"></div>
-  </section>
-</main>
-
-<!-- Dock Melayang Kompak -->
-<div class="floating-bottom-dock" role="navigation" aria-label="Akses Cepat">
-  <span class="dock-credit-tag">Haura · by : ahmad fd</span>
-  <button type="button" class="dock-pill-btn" data-action="quick-books">📖 Modul</button>
-  <button type="button" class="dock-pill-btn" data-action="verify-receipt-modal">🧾 Kuitansi</button>
-  <button type="button" class="dock-pill-btn" data-action="verify-cert-modal">🏅 Sertifikat</button>
-  <button type="button" class="dock-pill-btn accent" data-action="quick-consult">🩺 SBAR</button>
-  <button type="button" class="dock-pill-btn gold" data-action="open-ytm-player">🎵 YT Music</button>
-  <button type="button" class="dock-pill-btn" data-action="install-help">📲 APK</button>
-</div>
-
-<!-- Widget Percakapan Melayang -->
-<div id="floating-dm-container"></div>
-
-<!-- Pemutar YouTube Music Melayang (Pencarian & Minimize) -->
-<div id="ytm-player-container"></div>
-
-<dialog id="modal" aria-labelledby="modal-title">
-  <div class="modal-head">
-    <h2 id="modal-title"></h2>
-    <button type="button" class="icon-button" data-action="close-modal" aria-label="Tutup">×</button>
+  <div id="busy-indicator" class="busy-bar" hidden role="status" aria-live="polite">
+    <span class="spinner-dot"></span>
+    <span id="busy-text">Memproses…</span>
   </div>
-  <div id="modal-body"></div>
-</dialog>
+  <div id="network-status" class="notice offline" hidden>Mode offline aktif — perubahan tersimpan lokal.</div>
+  <div id="setup-status" class="notice" hidden></div>
+  <div id="update-notice" class="notice" hidden>Pembaruan sistem tersedia. <button type="button" id="update-button" class="button small">Perbarui</button></div>
 
-<div id="ebook-reader" style="display:none;position:fixed;inset:0;z-index:9999;background:#0f172a;flex-direction:column">
-  <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#082740;color:#fff;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(255,255,255,.15)">
-    <div style="display:flex;align-items:center;gap:8px;min-width:150px;flex:1">
-      <b id="ebook-reader-title" style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Modul Digital</b>
+  <main id="main" tabindex="-1">
+    <section id="landing-view" class="container">
+      <div id="top-banner-slider" class="banner-slider" hidden aria-label="Sorotan Haura Institute">
+        <div id="banner-track" class="banner-track"></div>
+        <button type="button" class="banner-nav prev" data-action="banner-prev" aria-label="Sebelumnya">‹</button>
+        <button type="button" class="banner-nav next" data-action="banner-next" aria-label="Berikutnya">›</button>
+        <div id="banner-dots" class="banner-dots"></div>
+      </div>
+
+      <div class="hero exec-hero">
+        <div class="hero-copy">
+          <span class="eyebrow">CENTER OF MEDICAL EXCELLENCE</span>
+          <h1 id="hero-title">Tumbuh bersama.<br><em>Merawat lebih baik.</em></h1>
+          <p id="hero-description">Platform terpadu pelatihan klinis, webinar &amp; Zoom interaktif, sertifikasi terverifikasi QR, modul audio, dan jejaring profesional keperawatan.</p>
+          <div class="actions">
+            <button type="button" class="button gold" data-action="register">Daftar Akun</button>
+            <button type="button" class="button outline" data-action="login">Masuk Portal</button>
+            <button type="button" class="button light" data-action="open-charity">Celengan Amal</button>
+          </div>
+          <div class="hero-trust-strip">
+            <span>✓ Sertifikat 2 Halaman &amp; QR</span>
+            <span>✓ Kelas Zoom &amp; Praktik</span>
+            <span>✓ Offline-First PWA</span>
+          </div>
+        </div>
+        <div class="hero-visual" id="hero-visual-box">
+          <img id="hero-logo" src="./assets/logo.png" alt="Haura Institute" width="180" height="180">
+          <video id="hero-video" autoplay loop controls muted playsinline preload="metadata" hidden style="width:100%;max-height:290px;border-radius:12px;background:#082740;object-fit:cover"></video>
+          <iframe id="hero-iframe" title="Video Haura Institute" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen hidden style="width:100%;aspect-ratio:16/9;border:0;border-radius:12px"></iframe>
+          <span class="visual-caption">HAURA INSTITUTE<br><small>Pendidikan &amp; Pengembangan Keperawatan</small></span>
+        </div>
+      </div>
+
+      <div class="section-heading" id="katalog">
+        <div>
+          <span class="eyebrow green">PROGRAM &amp; INFORMASI</span>
+          <h2>Pelatihan &amp; Pengumuman</h2>
+        </div>
+        <span class="pill">Portal Resmi</span>
+      </div>
+
+      <div class="landing-grid">
+        <section class="panel">
+          <div class="panel-heading"><h2>Program Pelatihan</h2><span>01</span></div>
+          <div id="public-programs"><p class="empty">Memuat program…</p></div>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><h2>Pengumuman</h2><span>02</span></div>
+          <div id="public-news"><p class="empty">Belum ada pengumuman.</p></div>
+        </section>
+      </div>
+
+      <section id="public-charity" class="panel" style="margin-top:18px" hidden></section>
+
+      <div class="feature-grid">
+        <article><b>01 / Pelatihan &amp; Sertifikasi</b><p>Workshop klinis terstruktur dengan sertifikat 2 halaman berverifikasi QR.</p></article>
+        <article><b>02 / Webinar Zoom &amp; Hai Link</b><p>Ruang kelas Zoom terjadwal, story terintegrasi WA &amp; FB, serta jejaring sejawat.</p></article>
+        <article><b>03 / Modul Audio &amp; SBAR</b><p>E-book interaktif pembaca suara, evaluasi daring, dan konsultasi SBAR.</p></article>
+      </div>
+    </section>
+
+    <section id="subscription-lock-view" class="container" hidden></section>
+
+    <section id="portal-view" class="container" hidden>
+      <div id="portal-heading"></div>
+      <nav id="tabs" class="tabs" aria-label="Menu utama"></nav>
+      <div id="portal-content" class="panel workspace"></div>
+    </section>
+  </main>
+
+  <!-- Dock Melayang Eksekutif (Icon-Only Ringkas) -->
+  <nav class="floating-bottom-dock" aria-label="Akses Cepat">
+    <button type="button" class="dock-icon-btn" data-action="quick-books" title="Modul Audio & E-Book" aria-label="Modul Audio">📖</button>
+    <button type="button" class="dock-icon-btn" data-action="quick-webinar" title="Zoom & Webinar" aria-label="Zoom dan Webinar">🎥</button>
+    <button type="button" class="dock-icon-btn accent" data-action="quick-consult" title="Konsultasi SBAR" aria-label="Konsultasi SBAR">🩺</button>
+    <button type="button" class="dock-icon-btn" data-action="verify-receipt-modal" title="Cek Kuitansi" aria-label="Cek Kuitansi">🧾</button>
+    <button type="button" class="dock-icon-btn" data-action="verify-cert-modal" title="Verifikasi Sertifikat" aria-label="Verifikasi Sertifikat">🏅</button>
+    <button type="button" class="dock-icon-btn gold" data-action="open-ytm-player" title="Pemutar Musik & Murottal" aria-label="Pemutar Musik">🎵</button>
+    <button type="button" class="dock-icon-btn" data-action="install-help" title="Instal Aplikasi / APK" aria-label="Instal Aplikasi">📲</button>
+  </nav>
+
+  <!-- Widget Percakapan Melayang -->
+  <div id="floating-dm-container"></div>
+
+  <!-- Pemutar Musik & YouTube Melayang -->
+  <div id="ytm-player-container"></div>
+
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="modal-head">
+      <h2 id="modal-title"></h2>
+      <button type="button" class="icon-button" data-action="close-modal" aria-label="Tutup">×</button>
     </div>
-    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-      <button type="button" id="tts-play-btn" class="button small gold" data-action="tts-toggle">🔊 Baca Suara</button>
-      <button type="button" id="tts-pause-btn" class="button small light" data-action="tts-pause" hidden>⏸ Jeda</button>
-      <button type="button" id="tts-stop-btn" class="button small danger" data-action="tts-stop" hidden>⏹ Stop</button>
-      <select id="tts-rate" aria-label="Kecepatan suara" style="padding:4px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:32px;width:auto">
-        <option value="0.85">0.85x</option>
-        <option value="1" selected>1.0x</option>
-        <option value="1.15">1.15x</option>
-        <option value="1.35">1.35x</option>
-      </select>
-      <select id="tts-voice" aria-label="Pilih suara" style="max-width:165px;padding:4px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:32px;width:auto">
-        <option value="">Suara Indonesia</option>
-      </select>
-      <button type="button" id="ebook-order-physical-btn" class="button small green" data-action="order-physical-from-reader" hidden>Pesan Cetak</button>
-      <button type="button" class="button small light" data-action="toggle-fullscreen-ebook">Layar Penuh</button>
-      <button type="button" class="button small danger" data-action="close-ebook">Tutup ✕</button>
+    <div id="modal-body"></div>
+  </dialog>
+
+  <!-- Pembaca Modul & Buku Digital (Anti-Reload Daftar Isi) -->
+  <div id="ebook-reader" style="display:none;position:fixed;inset:0;z-index:9999;background:#0f172a;flex-direction:column">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#082740;color:#fff;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(255,255,255,.15)">
+      <div style="display:flex;align-items:center;gap:8px;min-width:140px;flex:1">
+        <button type="button" class="button small light" data-action="ebook-toc-toggle" title="Buka Daftar Isi">☰ Daftar Isi</button>
+        <b id="ebook-reader-title" style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Modul Digital</b>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <button type="button" id="tts-play-btn" class="button small gold" data-action="tts-toggle">🔊 Baca</button>
+        <button type="button" id="tts-pause-btn" class="button small light" data-action="tts-pause" hidden>⏸</button>
+        <button type="button" id="tts-stop-btn" class="button small danger" data-action="tts-stop" hidden>⏹</button>
+        <select id="tts-rate" aria-label="Kecepatan suara" style="padding:4px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:32px;width:auto">
+          <option value="0.85">0.85x</option>
+          <option value="1" selected>1.0x</option>
+          <option value="1.15">1.15x</option>
+          <option value="1.35">1.35x</option>
+        </select>
+        <select id="tts-voice" aria-label="Pilih suara" style="max-width:140px;padding:4px 8px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:12px;min-height:32px;width:auto">
+          <option value="">Suara ID</option>
+        </select>
+        <button type="button" id="ebook-order-physical-btn" class="button small green" data-action="order-physical-from-reader" hidden>Cetak</button>
+        <button type="button" class="button small light" data-action="toggle-fullscreen-ebook" title="Layar Penuh">⛶</button>
+        <button type="button" class="button small danger" data-action="close-ebook">✕</button>
+      </div>
     </div>
+    <div id="ebook-toc-drawer" hidden style="background:#1e293b;color:#f8fafc;padding:10px 14px;max-height:42vh;overflow-y:auto;border-bottom:1px solid #334155"></div>
+    <div id="tts-status-bar" style="display:none;background:#1e293b;color:#f8fafc;padding:6px 14px;font-size:12px;border-bottom:1px solid #334155"></div>
+    <iframe id="ebook-reader-frame" title="Pembaca Modul Digital" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" style="flex:1;width:100%;height:100%;border:0;background:#fff"></iframe>
   </div>
-  <div id="tts-status-bar" style="display:none;background:#1e293b;color:#f8fafc;padding:6px 14px;font-size:12px;border-bottom:1px solid #334155"></div>
-  <iframe id="ebook-reader-frame" title="Pembaca Modul Digital" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" style="flex:1;width:100%;height:100%;border:0;background:#fff"></iframe>
-</div>
 
-<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-<noscript><p class="notice">Aktifkan JavaScript untuk menggunakan portal ini.</p></noscript>
-</body></html>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript><p class="notice">Aktifkan JavaScript untuk menggunakan portal ini.</p></noscript>
+</body>
+</html>
