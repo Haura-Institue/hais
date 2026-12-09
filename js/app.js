@@ -1,4 +1,4 @@
-// HAURA INSTITUTE PORTAL v6.4.0 — Executive Medical Education, Guaranteed Training Persistence, Webinar Zoom, Real YT Search, Auto-Share Story & Smart E-Book TOC
+// HAURA INSTITUTE PORTAL v6.3.0 — Executive Medical Education, Per-Account Custom UI, Real YT Music Search, Native WA Direct & Resilient Persistence
 import { B } from './backend.js';
 import { HauraFinance } from './finance.js';
 import { installHelp } from './pwa.js';
@@ -18,73 +18,6 @@ const fmtTime = v => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 };
 const initials = n => String(n || 'H').trim().split(/\s+/).slice(0, 2).map(x => x[0] || '').join('').toUpperCase() || 'H';
-
-const ACTIVE_TAB_KEY = 'haura_active_tab_v1';
-const PROGRAMS_BACKUP_KEY = 'haura_programs_backup_v1';
-const WEBINARS_BACKUP_KEY = 'haura_webinars_backup_v1';
-
-const VALID_TABS = new Set([
-  'pelatihan', 'webinar', 'hailink', 'modul', 'evaluasi',
-  'sbar', 'alkes', 'sertifikat', 'amal', 'keuangan', 'sistem'
-]);
-
-function getInitialTab() {
-  try {
-    const hashMatch = String(location.hash || '').match(/tab=([a-z0-9_-]+)/i);
-    if (hashMatch && VALID_TABS.has(hashMatch[1])) return hashMatch[1];
-    const saved = localStorage.getItem(ACTIVE_TAB_KEY);
-    if (saved && VALID_TABS.has(saved)) return saved;
-  } catch {}
-  return 'pelatihan';
-}
-
-function persistActiveTab(tabId) {
-  if (!VALID_TABS.has(tabId)) return;
-  state.tab = tabId;
-  try {
-    localStorage.setItem(ACTIVE_TAB_KEY, tabId);
-    history.replaceState(null, '', `#tab=${encodeURIComponent(tabId)}`);
-  } catch {}
-}
-
-function loadLocalListBackup(key) {
-  try {
-    const arr = JSON.parse(localStorage.getItem(key) || '[]');
-    return Array.isArray(arr) ? arr : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveLocalItemBackup(key, item) {
-  try {
-    const list = loadLocalListBackup(key);
-    const idx = list.findIndex(x => x.id === item.id);
-    if (idx >= 0) list[idx] = { ...list[idx], ...item };
-    else list.unshift(item);
-    localStorage.setItem(key, JSON.stringify(list.slice(0, 100)));
-  } catch {}
-}
-
-function removeLocalItemBackup(key, id) {
-  try {
-    const list = loadLocalListBackup(key).filter(x => x.id !== id);
-    localStorage.setItem(key, JSON.stringify(list));
-  } catch {}
-}
-
-function mergeWithLocalBackup(serverList, backupKey) {
-  const backup = loadLocalListBackup(backupKey);
-  if (!backup.length) return serverList;
-  const map = new Map();
-  for (const b of backup) {
-    if (b && b.id) map.set(b.id, b);
-  }
-  for (const s of serverList) {
-    if (s && s.id) map.set(s.id, s);
-  }
-  return Array.from(map.values());
-}
 
 function normalizeWaPhone(raw) {
   let digits = String(raw || '').replace(/\D+/g, '');
@@ -106,6 +39,7 @@ function openWhatsAppSmart(phone, text = '') {
     : `whatsapp://send${encodedText ? `?text=${encodedText}` : ''}`;
 
   if (isAndroid) {
+    // Pada Android WebView APK & Chrome Android, whatsapp:// memicu Intent aplikasi WhatsApp secara langsung
     window.location.href = nativeUri;
     setTimeout(() => {
       if (document.visibilityState === 'visible') {
@@ -118,22 +52,6 @@ function openWhatsAppSmart(phone, text = '') {
   }
 }
 
-function shareStoryToSocials(storyText, shareToWa = true, shareToFb = true) {
-  const portalUrl = `${location.origin}${location.pathname}`;
-  const fullShareText = `${storyText}\n\n— Dibagikan melalui Haura Institute (${portalUrl})`;
-  try { navigator.clipboard?.writeText(fullShareText); } catch {}
-
-  if (shareToFb) {
-    const fbShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(portalUrl)}&quote=${encodeURIComponent(fullShareText)}`;
-    window.open(fbShareUrl, '_blank', 'noopener,width=620,height=520');
-  }
-  if (shareToWa) {
-    setTimeout(() => {
-      openWhatsAppSmart('', fullShareText);
-    }, shareToFb ? 450 : 50);
-  }
-}
-
 const DEFAULT_CERT_CONFIG = {
   templateId: 'classic-gold',
   orientation: 'landscape',
@@ -142,7 +60,7 @@ const DEFAULT_CERT_CONFIG = {
   orgTopLabel: 'LEMBAGA BIMBINGAN PENUNJANG PENDIDIKAN KESEHATAN',
   orgName: 'HAURA INSTITUTE',
   orgSubLabel: 'Center of Medical Excellence · Izin No. 1804220016539',
-  certTitle: 'SERTIFAT KOMPETENSI',
+  certTitle: 'SERTIFIKAT KOMPETENSI',
   certSubtitle: 'Diberikan kepada:',
   statementPrefix: 'Telah mengikuti dan dinyatakan kompeten pada pelatihan:',
   directorTitle: 'Direktur Haura Institute',
@@ -164,7 +82,7 @@ const CUSTOM_THEME_PRESETS = {
     primary: '#082740',
     accent: '#087b4b',
     gold: '#c6a44e',
-    bg: '#f4f7fa',
+    bg: '#f1f5f9',
     card: '#ffffff',
     font: 'sans',
     radius: 14,
@@ -204,6 +122,18 @@ const CUSTOM_THEME_PRESETS = {
     card: '#ffffff',
     font: 'sans',
     radius: 16,
+    density: 'comfortable',
+    darkMode: false
+  },
+  'royal-maroon': {
+    label: 'Royal Maroon',
+    primary: '#4c0519',
+    accent: '#9f1239',
+    gold: '#d4af37',
+    bg: '#fff1f2',
+    card: '#ffffff',
+    font: 'serif',
+    radius: 14,
     density: 'comfortable',
     darkMode: false
   },
@@ -255,7 +185,7 @@ function applyCustomTheme(theme) {
     root.style.setProperty('--haura-bg', '#0b1120');
     root.style.setProperty('--haura-card', '#111827');
   } else {
-    root.style.setProperty('--haura-bg', t.bg || '#f4f7fa');
+    root.style.setProperty('--haura-bg', t.bg || '#f1f5f9');
     root.style.setProperty('--haura-card', t.card || '#ffffff');
   }
 
@@ -270,25 +200,21 @@ function applyCustomTheme(theme) {
 }
 
 const CURATED_YTM_TRACKS = [
-  { id: '2OEL4P1Rz04', title: 'Relaxing Piano & Nature Ambience', author: 'Soothing Relaxation · Fokus', duration: '3:00:00' },
-  { id: 'lTRiuFIWV54', title: '1 A.M Study Session · Calm Beats', author: 'Chillhop Music · Instrumental', duration: '1:01:12' },
+  { id: 'jfKfPfyJRdk', title: 'Lofi Clinical Study & Fokus', author: 'Lofi Girl · Instrumental', duration: 'Live' },
+  { id: '2OEL4P1Rz04', title: 'Relaxing Piano & Nature Ambience', author: 'Soothing Relaxation', duration: '3:00:00' },
   { id: 'm7Bc3pLyij0', title: 'Murottal Surah Al-Kahfi Merdu', author: 'Murottal Al-Qur’an', duration: '28:14' },
   { id: 'b6vSf0cA9qY', title: 'Murottal Juz Amma Penenang Hati', author: 'Murottal Al-Qur’an', duration: '42:10' },
-  { id: 'DWcJFNfaw9c', title: 'Deep Focus Ambient Medical Study', author: 'Ambient Worlds', duration: '2:00:00' },
-  { id: '5qap5aO4i9A', title: 'Lofi Hip Hop Study & Night Shift', author: 'ChilledCow / Lofi', duration: '1:30:00' },
-  { id: '7NOSDKb0HlU', title: 'Peaceful Acoustic Guitar Instrumental', author: 'Acoustic Cafe', duration: '1:15:20' },
-  { id: 'rUxyKA_-grg', title: 'Hujan & Piano Lembut Pengantar Istirahat', author: 'Calm Soundscapes', duration: '2:10:00' }
+  { id: 'lTRiuFIWV54', title: '1 A.M Study Session · Calm Beats', author: 'Chillhop Music', duration: '1:01:12' },
+  { id: 'DWcJFNfaw9c', title: 'Deep Focus Ambient Medical Study', author: 'Ambient Worlds', duration: '2:00:00' }
 ];
 
 const state = {
   user: null,
-  authResolved: false,
   profile: null,
   isAdmin: false,
-  tab: getInitialTab(),
+  tab: 'pelatihan',
   settings: {},
-  programs: mergeWithLocalBackup([], PROGRAMS_BACKUP_KEY),
-  webinars: mergeWithLocalBackup([], WEBINARS_BACKUP_KEY),
+  programs: [],
   news: [],
   enrollments: [],
   users: [],
@@ -312,9 +238,8 @@ const state = {
   ytmOpen: false,
   ytmMinimized: false,
   ytmQuery: '',
-  ytmSearchMode: 'video',
-  ytmCurrentId: '2OEL4P1Rz04',
-  ytmCurrentTitle: 'Relaxing Piano & Nature Ambience',
+  ytmCurrentId: 'jfKfPfyJRdk',
+  ytmCurrentTitle: 'Lofi Clinical Study & Fokus',
   ytmResults: [...CURATED_YTM_TRACKS],
   ytmSearching: false,
   socialEmbedPlatform: '',
@@ -326,22 +251,6 @@ const state = {
   activeExam: null,
   bannerIndex: 0
 };
-
-let renderScheduled = false;
-let lastRenderedPortalHash = '';
-let lastRenderedTab = '';
-
-function scheduleRender(force = false) {
-  if (force) {
-    lastRenderedPortalHash = '';
-  }
-  if (renderScheduled) return;
-  renderScheduled = true;
-  requestAnimationFrame(() => {
-    renderScheduled = false;
-    renderApp();
-  });
-}
 
 let busyCount = 0;
 function setBusy(active, label = 'Memproses…') {
@@ -388,9 +297,6 @@ function closeModal() {
   else dlg?.removeAttribute('open');
 }
 
-// ==========================================
-// YOUTUBE MUSIC SEARCH & EMBED (ANTI-AD / ANTI-ERROR)
-// ==========================================
 function parseYouTubeInput(rawUrl) {
   const s = String(rawUrl || '').trim();
   if (!s) return null;
@@ -403,29 +309,23 @@ function parseYouTubeInput(rawUrl) {
 }
 
 function buildYoutubeEmbedSrc() {
-  if (state.ytmSearchMode === 'search' && state.ytmQuery) {
-    return `https://www.youtube-nocookie.com/embed?listType=search&list=${encodeURIComponent(state.ytmQuery)}&autoplay=1&rel=0&modestbranding=1&playsinline=1`;
-  }
-  const id = state.ytmCurrentId || '2OEL4P1Rz04';
+  const id = state.ytmCurrentId || 'jfKfPfyJRdk';
   if (id.startsWith('PL') || id.startsWith('OLAK') || id.length > 15) {
-    return `https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(id)}&autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+    return `https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(id)}&autoplay=1&rel=0&playsinline=1`;
   }
-  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1`;
+  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0&playsinline=1`;
 }
 
 async function searchYoutubeMusic(query) {
   const q = String(query || '').trim();
   state.ytmQuery = q;
   if (!q) {
-    state.ytmSearchMode = 'video';
     state.ytmResults = [...CURATED_YTM_TRACKS];
     renderYoutubeMusicPlayer();
     return;
   }
-
   const direct = parseYouTubeInput(q);
   if (direct) {
-    state.ytmSearchMode = 'video';
     state.ytmCurrentId = direct.id;
     state.ytmCurrentTitle = direct.type === 'list' ? 'Playlist YouTube Music' : `Track (${direct.id})`;
     state.ytmResults = [{ id: direct.id, title: state.ytmCurrentTitle, author: 'Link Langsung', duration: 'Play' }, ...CURATED_YTM_TRACKS];
@@ -436,13 +336,10 @@ async function searchYoutubeMusic(query) {
   state.ytmSearching = true;
   renderYoutubeMusicPlayer();
 
-  // Multi-endpoint Piped & Invidious API untuk hasil pencarian lagu asli (tanpa iklan)
+  // Cari melalui API publik Piped / Invidious dengan fallback otomatis
   const mirrors = [
-    `https://api.piped.private.coffee/search?q=${encodeURIComponent(q)}&filter=music_songs`,
-    `https://pipedapi.adminforge.de/search?q=${encodeURIComponent(q)}&filter=videos`,
     `https://pipedapi.kavin.rocks/search?q=${encodeURIComponent(q)}&filter=music_songs`,
-    `https://invidious.nerdvpn.de/api/v1/search?q=${encodeURIComponent(q)}&type=video`,
-    `https://yt.artemislena.eu/api/v1/search?q=${encodeURIComponent(q)}&type=video`,
+    `https://pipedapi.tokhmi.xyz/search?q=${encodeURIComponent(q)}&filter=videos`,
     `https://inv.nadeko.net/api/v1/search?q=${encodeURIComponent(q)}&type=video`
   ];
 
@@ -450,7 +347,7 @@ async function searchYoutubeMusic(query) {
   for (const endpoint of mirrors) {
     try {
       const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 4500);
+      const t = setTimeout(() => ctrl.abort(), 5500);
       const res = await fetch(endpoint, { signal: ctrl.signal });
       clearTimeout(t);
       if (!res.ok) continue;
@@ -468,35 +365,23 @@ async function searchYoutubeMusic(query) {
           author: it.uploaderName || it.author || 'YouTube Music',
           duration: dur
         };
-      }).filter(Boolean).slice(0, 15);
+      }).filter(Boolean).slice(0, 12);
       if (found.length) break;
     } catch {}
   }
 
   state.ytmSearching = false;
   if (found.length) {
-    state.ytmSearchMode = 'video';
     state.ytmResults = found;
     state.ytmCurrentId = found[0].id;
     state.ytmCurrentTitle = found[0].title;
   } else {
-    // Fallback cerdas: aktifkan mode YouTube Direct Search Playlist + filter katalog lokal
+    // Filter katalog bawaan jika API eksternal dibatasi jaringan
     const localFiltered = CURATED_YTM_TRACKS.filter(x =>
       x.title.toLowerCase().includes(q.toLowerCase()) || x.author.toLowerCase().includes(q.toLowerCase())
     );
-    if (localFiltered.length) {
-      state.ytmSearchMode = 'video';
-      state.ytmResults = localFiltered;
-      state.ytmCurrentId = localFiltered[0].id;
-      state.ytmCurrentTitle = localFiltered[0].title;
-    } else {
-      state.ytmSearchMode = 'search';
-      state.ytmCurrentTitle = `Hasil Pencarian: ${q}`;
-      state.ytmResults = [
-        { id: '__SEARCH__', title: `Putar Hasil Pencarian "${q}"`, author: 'YouTube Search Stream', duration: 'Auto' },
-        ...CURATED_YTM_TRACKS
-      ];
-    }
+    state.ytmResults = localFiltered.length ? localFiltered : CURATED_YTM_TRACKS;
+    showToast('Menampilkan katalog audio tersedia. Anda juga dapat menempelkan link YouTube langsung.');
   }
   renderYoutubeMusicPlayer();
 }
@@ -511,6 +396,7 @@ function renderYoutubeMusicPlayer() {
 
   const embedSrc = buildYoutubeEmbedSrc();
   if (state.ytmMinimized) {
+    // Jaga iframe tetap aktif (2x2px opacity 0.01) agar musik tidak terputus saat di-minimize
     host.innerHTML = `
       <div class="ytm-floating-player minimized">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 12px;gap:8px">
@@ -523,7 +409,7 @@ function renderYoutubeMusicPlayer() {
             <button type="button" data-action="close-ytm-player" title="Tutup" style="background:rgba(239,68,68,.85);border:0;color:#fff;width:24px;height:24px;border-radius:50%;cursor:pointer;font-size:12px">✕</button>
           </div>
         </div>
-        <iframe src="${esc(embedSrc)}" referrerpolicy="strict-origin-when-cross-origin" title="YT Music Background" allow="autoplay; encrypted-media" style="position:fixed;bottom:0;left:0;width:2px;height:2px;opacity:0.01;pointer-events:none;border:0"></iframe>
+        <iframe src="${esc(embedSrc)}" title="YT Music Background" allow="autoplay; encrypted-media" style="position:fixed;bottom:0;left:0;width:2px;height:2px;opacity:0.01;pointer-events:none;border:0"></iframe>
       </div>
     `;
     return;
@@ -543,103 +429,27 @@ function renderYoutubeMusicPlayer() {
       </div>
       <div style="padding:10px">
         <form id="form-ytm-search" style="display:flex;gap:5px">
-          <input name="q" value="${esc(state.ytmQuery)}" placeholder="Ketik judul lagu, artis, murottal, atau link…" style="flex:1;min-height:34px;padding:5px 9px;font-size:12px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.1);color:#fff">
-          <button type="submit" class="button small gold" style="min-height:34px;padding:4px 11px">${state.ytmSearching ? '…' : 'Cari'}</button>
+          <input name="q" value="${esc(state.ytmQuery)}" placeholder="Cari lagu, murottal, atau tempel link…" style="flex:1;min-height:33px;padding:5px 9px;font-size:12px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.1);color:#fff">
+          <button type="submit" class="button small gold" style="min-height:33px;padding:4px 10px">${state.ytmSearching ? '…' : 'Cari'}</button>
         </form>
         <div style="margin-top:8px;border-radius:10px;overflow:hidden;background:#000">
-          <iframe src="${esc(embedSrc)}" referrerpolicy="strict-origin-when-cross-origin" title="YouTube Music Player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="width:100%;height:165px;border:0;display:block"></iframe>
+          <iframe src="${esc(embedSrc)}" title="YouTube Music Player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="width:100%;height:165px;border:0;display:block"></iframe>
         </div>
         <div class="ytm-results-list">
-          ${state.ytmResults.map(tr => {
-            const isActive = (tr.id === '__SEARCH__' && state.ytmSearchMode === 'search') || (tr.id === state.ytmCurrentId && state.ytmSearchMode === 'video');
-            return `
-              <button type="button" class="ytm-track-item ${isActive ? 'active' : ''}" data-action="ytm-play-track" data-id="${esc(tr.id)}" data-title="${esc(tr.title)}">
-                <span style="font-size:13px">${isActive ? '▶' : '♪'}</span>
-                <span style="flex:1;min-width:0">
-                  <div style="font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(tr.title)}</div>
-                  <div style="font-size:10px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(tr.author)}</div>
-                </span>
-                <span style="font-size:10px;opacity:.8">${esc(tr.duration || '')}</span>
-              </button>
-            `;
-          }).join('')}
+          ${state.ytmResults.map(tr => `
+            <button type="button" class="ytm-track-item ${tr.id === state.ytmCurrentId ? 'active' : ''}" data-action="ytm-play-track" data-id="${esc(tr.id)}" data-title="${esc(tr.title)}">
+              <span style="font-size:13px">${tr.id === state.ytmCurrentId ? '▶' : '♪'}</span>
+              <span style="flex:1;min-width:0">
+                <div style="font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(tr.title)}</div>
+                <div style="font-size:10px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(tr.author)}</div>
+              </span>
+              <span style="font-size:10px;opacity:.8">${esc(tr.duration || '')}</span>
+            </button>
+          `).join('')}
         </div>
       </div>
     </div>
   `;
-}
-
-// ==========================================
-// SMART E-BOOK / MODUL READER + ANTI-RELOAD TOC
-// ==========================================
-function injectSmartTocBridgeIntoHtml(rawHtml) {
-  const helperScript = `
-    <script>
-      (function() {
-        document.addEventListener('click', function(ev) {
-          var link = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
-          if (!link) return;
-          var href = link.getAttribute('href') || '';
-          if (!href) return;
-          var hashIdx = href.indexOf('#');
-          if (hashIdx >= 0) {
-            var hashId = decodeURIComponent(href.slice(hashIdx + 1)).trim();
-            if (!hashId) return;
-            var isSameDoc = href.startsWith('#') || href.indexOf('http') !== 0;
-            if (isSameDoc) {
-              ev.preventDefault();
-              ev.stopPropagation();
-              var target = document.getElementById(hashId) || document.querySelector('[name="' + hashId.replace(/"/g, '\\"') + '"]');
-              if (!target) {
-                var labelText = (link.textContent || '').trim().toLowerCase();
-                var headings = document.querySelectorAll('h1, h2, h3, h4, .chapter, section');
-                for (var i = 0; i < headings.length; i++) {
-                  if ((headings[i].textContent || '').trim().toLowerCase().indexOf(labelText) >= 0) {
-                    target = headings[i];
-                    break;
-                  }
-                }
-              }
-              if (target && target.scrollIntoView) {
-                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }
-            }
-          }
-        }, true);
-      })();
-    <\/script>
-  `;
-  if (/<\/body>/i.test(rawHtml)) {
-    return rawHtml.replace(/<\/body>/i, `${helperScript}</body>`);
-  }
-  return rawHtml + helperScript;
-}
-
-function buildEbookTocDrawer(frame) {
-  const drawer = document.querySelector('#ebook-toc-drawer');
-  if (!drawer) return;
-  try {
-    const doc = frame?.contentDocument;
-    if (!doc) return;
-    const headings = Array.from(doc.querySelectorAll('h1, h2, h3, [data-toc]'));
-    if (!headings.length) {
-      drawer.innerHTML = '<div style="font-size:12px;opacity:.8">Daftar isi otomatis tidak ditemukan pada modul ini.</div>';
-      return;
-    }
-    headings.forEach((el, idx) => {
-      if (!el.id) el.id = `haura-sec-${idx + 1}`;
-    });
-    drawer.innerHTML = `
-      <div style="font-size:11px;font-weight:700;margin-bottom:6px;color:#eab308">DAFTAR ISI MODUL (${headings.length} Bagian)</div>
-      <div class="toc-list-grid">
-        ${headings.map((el, idx) => `
-          <button type="button" class="toc-item-btn" data-action="ebook-jump-toc" data-target="${esc(el.id)}">
-            ${idx + 1}. ${esc((el.textContent || '').trim().slice(0, 64))}
-          </button>
-        `).join('')}
-      </div>
-    `;
-  } catch {}
 }
 
 function hydrateMedia(root = document) {
@@ -661,6 +471,10 @@ function hydrateMedia(root = document) {
 function computeIsAdmin() {
   if (!state.user) return false;
   return isAdminEmail(state.user.email) || state.profile?.role === 'admin';
+}
+
+function isApprovedMember() {
+  return state.isAdmin || state.profile?.status === 'approved';
 }
 
 function activeEnrollments() {
@@ -703,10 +517,9 @@ function renderAuthNav() {
           <div style="min-width:0">
             <strong style="display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</strong>
             <small class="muted" style="display:block;font-size:11px">${esc(state.profile?.institution || state.user.email || '')}</small>
-            ${state.profile?.address ? `<small class="muted" style="display:block;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">📍 ${esc(state.profile.address)}</small>` : ''}
           </div>
         </div>
-        <button type="button" class="account-menu-item" data-action="open-profile-modal"><span>👤 Biodata, Alamat &amp; Foto</span></button>
+        <button type="button" class="account-menu-item" data-action="open-profile-modal"><span>👤 Profil & Foto Akun</span></button>
         <button type="button" class="account-menu-item" data-action="open-theme-modal"><span>🎨 Custom Tampilan Akun</span><span class="pill" style="font-size:10px">${esc(state.customTheme.label || 'Custom')}</span></button>
         <button type="button" class="account-menu-item" data-action="toggle-dark-mode"><span>🌓 Mode Malam (Shift)</span><span>${state.customTheme.darkMode ? 'Aktif' : 'Nonaktif'}</span></button>
         <button type="button" class="account-menu-item" data-action="change-password"><span>🔑 Ganti Password</span></button>
@@ -785,7 +598,6 @@ function renderTabs() {
   const nav = document.querySelector('#tabs');
   if (!nav) return;
   const unreadDm = state.directMessages.filter(m => m.toUid === state.user?.uid && !m.readAtMs).length;
-  const liveWebinars = state.webinars.filter(w => w.status === 'live').length;
   const pendingFinance = state.isAdmin
     ? (state.enrollments.reduce((s, e) => s + (e.payments || []).filter(p => p.status === 'pending').length, 0)
       + state.chatPayments.filter(p => p.status === 'pending').length
@@ -794,7 +606,6 @@ function renderTabs() {
 
   const items = [
     { id: 'pelatihan', label: '🎓 Pelatihan' },
-    { id: 'webinar', label: `🎥 Zoom & Webinar${liveWebinars ? ` (${liveWebinars} Live)` : ''}` },
     { id: 'hailink', label: `💬 Hai Link${unreadDm ? ` (${unreadDm})` : ''}` },
     { id: 'modul', label: '📖 Modul Audio' },
     { id: 'evaluasi', label: '📝 Evaluasi' },
@@ -822,28 +633,24 @@ function renderPortalHeading() {
   const canChat = HauraFinance.canAccessChat(p, myEnr, state.isAdmin, state.settings, B.serverNow());
 
   box.innerHTML = `
-    <div class="panel" style="margin:14px 0 11px;padding:14px 18px">
+    <div class="panel" style="margin:14px 0 11px;padding:13px 16px">
       <div class="row spread" style="flex-wrap:wrap;gap:10px">
         <div>
           <span class="eyebrow">${state.isAdmin ? 'ADMINISTRATOR UTAMA' : (p.status === 'approved' ? 'MEMBER TERVERIFIKASI' : 'AKUN TERDAFTAR')}</span>
-          <h2 style="margin:6px 0 2px;font-size:18.5px">${esc(p.fullName || state.user?.email || 'Peserta')}</h2>
-          <div class="bio-summary-bar">
-            <span>🏥 <b>Instansi Asal:</b> ${esc(p.institution || 'Belum diisi')}</span>
-            <span>📍 <b>Alamat:</b> ${esc(p.address || 'Belum diisi')}</span>
-            ${p.batch ? `<span>🎓 <b>Angkatan:</b> ${esc(p.batch)}</span>` : ''}
-          </div>
+          <h2 style="margin:5px 0 2px;font-size:18px">${esc(p.fullName || state.user?.email || 'Peserta')}</h2>
+          <div class="muted" style="font-size:12px">${esc(p.institution || 'Haura Institute')} ${p.batch ? `· ${esc(p.batch)}` : ''}</div>
         </div>
         <div class="actions">
           <button type="button" class="button small light" data-action="open-theme-modal">🎨 Tema Akun</button>
-          <button type="button" class="button small navy" data-action="open-profile-modal">✏️ Biodata</button>
+          <button type="button" class="button small navy" data-action="open-profile-modal">Profil</button>
         </div>
       </div>
     </div>
     <div class="exec-kpi-strip">
       <div class="exec-kpi-card"><small>Pelatihan Diikuti</small><strong>${myEnr.length} Program</strong></div>
-      <div class="exec-kpi-card"><small>Jadwal Webinar</small><strong>${state.webinars.length} Sesi</strong></div>
       <div class="exec-kpi-card"><small>Sertifikat Sah</small><strong>${myCerts.length} Dokumen</strong></div>
       <div class="exec-kpi-card"><small>Layanan SBAR</small><strong style="color:${canChat ? 'var(--green)' : 'var(--muted)'}">${canChat ? 'Aktif' : 'Nonaktif'}</strong></div>
+      <div class="exec-kpi-card"><small>Tampilan Akun</small><strong>${esc(state.customTheme.label || 'Custom')}</strong></div>
     </div>
   `;
 }
@@ -853,6 +660,7 @@ function renderPortalHeading() {
 // ==========================================
 function renderPelatihanTab() {
   const activePrograms = state.programs.filter(p => p.active !== false);
+  const myEnr = activeEnrollments();
 
   return `
     <div class="panel-heading">
@@ -882,7 +690,6 @@ function renderPelatihanTab() {
               ${enr && !HauraFinance.isPaidFull(enr) ? `<button type="button" class="button small gold" data-action="open-pay-installment" data-id="${esc(enr.id)}">Bayar / Lunasi (${money(HauraFinance.remainingBalance(enr))})</button>` : ''}
               ${enr && (enr.payments || []).some(x => x.status === 'confirmed') ? `<button type="button" class="button small light" data-action="view-enrollment-receipts" data-id="${esc(enr.id)}">🧾 Kuitansi</button>` : ''}
               ${state.isAdmin ? `<button type="button" class="button small outline" data-action="open-program-modal" data-id="${esc(p.id)}">Edit</button>` : ''}
-              ${state.isAdmin ? `<button type="button" class="button small danger" data-action="delete-program" data-id="${esc(p.id)}">Hapus</button>` : ''}
             </div>
           </div>
         `;
@@ -892,49 +699,7 @@ function renderPelatihanTab() {
 }
 
 // ==========================================
-// TAB 2: ZOOM & WEBINAR
-// ==========================================
-function renderWebinarTab() {
-  return `
-    <div class="panel-heading">
-      <h2>Aktivitas Zoom Meeting &amp; Webinar</h2>
-      ${state.isAdmin ? `<button type="button" class="button small zoom" data-action="open-webinar-modal">+ Jadwal Zoom / Webinar</button>` : `<span>${state.webinars.length} Agenda</span>`}
-    </div>
-    <div class="grid-2">
-      ${state.webinars.length ? state.webinars.map(w => {
-        const isLive = w.status === 'live';
-        const isDone = w.status === 'done';
-        return `
-          <div class="card">
-            <div class="row spread" style="margin-bottom:6px">
-              <span class="pill zoom-pill">
-                ${isLive ? '<span class="webinar-live-dot"></span>LIVE ZOOM' : (isDone ? 'Selesai / Arsip' : 'Terjadwal')}
-              </span>
-              <span class="muted" style="font-size:11.5px;font-weight:700">${esc(w.date || '-')} · ${esc(w.time || '')}</span>
-            </div>
-            <h3 style="margin:4px 0;font-size:15.5px">${esc(w.title)}</h3>
-            <div class="muted" style="font-size:12.5px"><b>Narasumber:</b> ${esc(w.speaker || 'Tim Pakar Haura Institute')}</div>
-            <p class="muted" style="font-size:12.5px;margin:6px 0">${esc(w.description || 'Sesi pembelajaran interaktif dan diskusi klinis via Zoom.')}</p>
-            <div class="webinar-info-box">
-              <div><b>Meeting ID:</b> ${esc(w.meetingId || '-')}</div>
-              <div><b>Passcode:</b> ${esc(w.passcode || '-')}</div>
-            </div>
-            <div class="actions" style="margin-top:8px">
-              ${w.zoomUrl ? `<a href="${esc(w.zoomUrl)}" target="_blank" rel="noopener" class="button small zoom">🎥 Gabung Zoom</a>` : ''}
-              ${w.meetingId ? `<button type="button" class="button small light" data-action="copy-zoom-info" data-id="${esc(w.id)}">📋 Salin ID &amp; Passcode</button>` : ''}
-              ${w.materialUrl ? `<a href="${esc(w.materialUrl)}" target="_blank" rel="noopener" class="button small green">📄 Materi / Absen</a>` : ''}
-              ${state.isAdmin ? `<button type="button" class="button small outline" data-action="open-webinar-modal" data-id="${esc(w.id)}">Edit</button>` : ''}
-              ${state.isAdmin ? `<button type="button" class="button small danger" data-action="delete-webinar" data-id="${esc(w.id)}">Hapus</button>` : ''}
-            </div>
-          </div>
-        `;
-      }).join('') : '<p class="empty">Belum ada jadwal Zoom atau Webinar saat ini.</p>'}
-    </div>
-  `;
-}
-
-// ==========================================
-// TAB 3: HAI LINK (KOMUNITAS, STORY AUTO-SHARE WA & FB, DM)
+// TAB 2: HAI LINK (KOMUNITAS, DM & WHATSAPP DIRECT)
 // ==========================================
 function renderHaiLinkTab() {
   const now = B.serverNow();
@@ -946,25 +711,25 @@ function renderHaiLinkTab() {
 
   return `
     <div class="panel-heading">
-      <h2>Hai Link · Jejaring &amp; Story Terintegrasi</h2>
+      <h2>Hai Link · Jejaring & Komunikasi Sejawat</h2>
       <div class="actions">
-        <button type="button" class="button small gold" data-action="open-story-modal">+ Buat Story (Auto WA &amp; FB)</button>
+        <button type="button" class="button small gold" data-action="open-story-modal">+ Story 24 Jam</button>
       </div>
     </div>
 
     <div class="social-hub-bar">
-      <span style="font-size:12px;font-weight:700">Integrasi Sosial &amp; WhatsApp:</span>
+      <span style="font-size:12px;font-weight:700">Koneksi Langsung:</span>
       <div class="actions">
         <button type="button" class="social-pill-btn wa" data-action="toggle-social-panel" data-platform="whatsapp">📱 WhatsApp Direct</button>
-        <a href="https://www.facebook.com" target="_blank" rel="noopener" class="social-pill-btn fb">🌐 Facebook</a>
         <a href="https://www.instagram.com" target="_blank" rel="noopener" class="social-pill-btn ig">📸 Instagram</a>
+        <a href="https://www.facebook.com" target="_blank" rel="noopener" class="social-pill-btn fb">🌐 Facebook</a>
       </div>
     </div>
 
     ${state.socialEmbedPlatform === 'whatsapp' ? `
       <div class="card" style="border-color:#22c55e;background:rgba(34,197,94,.06);margin-bottom:14px">
         <div class="row spread" style="margin-bottom:8px">
-          <strong style="color:#15803d">📱 WhatsApp Direct Console (Web &amp; Android APK)</strong>
+          <strong style="color:#15803d">📱 WhatsApp Direct Console (Web & Android APK)</strong>
           <button type="button" class="button small light" data-action="toggle-social-panel" data-platform="">Tutup</button>
         </div>
         <div class="grid-2">
@@ -999,7 +764,7 @@ function renderHaiLinkTab() {
     <div class="stories-strip">
       <button type="button" class="story-card" data-action="open-story-modal">
         <span class="story-mini-avatar">+</span>
-        <strong style="font-size:11.5px">Buat Story<br><small style="font-weight:400;opacity:.85">Auto WA &amp; FB</small></strong>
+        <strong style="font-size:11.5px">Buat Story</strong>
       </button>
       ${stories.map(st => `
         <button type="button" class="story-card has-story" data-action="view-story" data-id="${esc(st.id)}">
@@ -1060,7 +825,7 @@ function renderHaiLinkTab() {
       <div>
         <div class="card">
           <div class="row spread" style="margin-bottom:8px">
-            <strong style="font-size:13.5px">Sejawat &amp; Anggota (${members.length})</strong>
+            <strong style="font-size:13.5px">Sejawat & Anggota (${members.length})</strong>
             <span class="pill" style="font-size:10.5px">Online</span>
           </div>
           <div class="friends-grid-9">
@@ -1091,12 +856,12 @@ function renderHaiLinkTab() {
 }
 
 // ==========================================
-// TAB 4: MODUL AUDIO & E-BOOK
+// TAB 3: MODUL AUDIO & E-BOOK
 // ==========================================
 function renderModulTab() {
   return `
     <div class="panel-heading">
-      <h2>Modul Digital &amp; Pembaca Suara</h2>
+      <h2>Modul Digital & Pembaca Suara</h2>
       ${state.isAdmin ? `<button type="button" class="button small green" data-action="open-ebook-upload-modal">+ Upload Modul HTML</button>` : `<span>${state.ebooks.length} Modul</span>`}
     </div>
     <div class="grid-3">
@@ -1104,9 +869,9 @@ function renderModulTab() {
         <div class="card">
           <span class="pill" style="margin-bottom:6px">${esc(b.category || 'Modul Klinis')}</span>
           <h3 style="margin:4px 0;font-size:15px">${esc(b.title)}</h3>
-          <p class="muted" style="font-size:12px;margin:4px 0 10px">${esc(b.description || 'Modul pembelajaran interaktif dengan Daftar Isi cepat dan pembaca suara otomatis.')}</p>
+          <p class="muted" style="font-size:12px;margin:4px 0 10px">${esc(b.description || 'Modul pembelajaran interaktif dengan dukungan suara otomatis.')}</p>
           <div class="actions">
-            <button type="button" class="button small navy" data-action="open-ebook-reader" data-id="${esc(b.id)}">📖 Baca &amp; Dengar</button>
+            <button type="button" class="button small navy" data-action="open-ebook-reader" data-id="${esc(b.id)}">📖 Baca & Dengar</button>
             ${Number(b.physicalPrice || 0) > 0 ? `<button type="button" class="button small gold" data-action="order-physical-ebook" data-id="${esc(b.id)}">Cetak (${money(b.physicalPrice)})</button>` : ''}
           </div>
         </div>
@@ -1116,12 +881,12 @@ function renderModulTab() {
 }
 
 // ==========================================
-// TAB 5: EVALUASI
+// TAB 4: EVALUASI
 // ==========================================
 function renderEvaluasiTab() {
   return `
     <div class="panel-heading">
-      <h2>Evaluasi &amp; Ujian Kompetensi</h2>
+      <h2>Evaluasi & Ujian Kompetensi</h2>
       ${state.isAdmin ? `<button type="button" class="button small green" data-action="open-eval-modal">+ Buat Evaluasi</button>` : `<span>${state.evaluations.length} Paket</span>`}
     </div>
     <div class="grid-2">
@@ -1150,7 +915,7 @@ function renderEvaluasiTab() {
 }
 
 // ==========================================
-// TAB 6: KONSULTASI SBAR
+// TAB 5: KONSULTASI SBAR
 // ==========================================
 function renderSbarTab() {
   const canChat = HauraFinance.canAccessChat(state.profile, activeEnrollments(), state.isAdmin, state.settings, B.serverNow());
@@ -1180,7 +945,7 @@ function renderSbarTab() {
     <form id="form-sbar-consult" class="card">
       <div class="grid-2">
         <div class="field"><label>S — Situation (Situasi Klinis Utama)</label><textarea name="situation" rows="2" placeholder="Keluhan utama, TTV terkini, kondisi akut…" required></textarea></div>
-        <div class="field"><label>B — Background (Riwayat &amp; Terapi)</label><textarea name="background" rows="2" placeholder="Riwayat penyakit, obat, tindakan yang sudah dilakukan…" required></textarea></div>
+        <div class="field"><label>B — Background (Riwayat & Terapi)</label><textarea name="background" rows="2" placeholder="Riwayat penyakit, obat, tindakan yang sudah dilakukan…" required></textarea></div>
         <div class="field"><label>A — Assessment (Pengkajian Perawat)</label><textarea name="assessment" rows="2" placeholder="Analisis masalah keperawatan / risiko klinis…" required></textarea></div>
         <div class="field"><label>R — Recommendation (Usulan Tindakan)</label><textarea name="recommendation" rows="2" placeholder="Rencana kolaborasi atau evaluasi yang diharapkan…" required></textarea></div>
       </div>
@@ -1190,12 +955,12 @@ function renderSbarTab() {
 }
 
 // ==========================================
-// TAB 7: PO ALKES
+// TAB 6: PO ALKES
 // ==========================================
 function renderAlkesTab() {
   return `
     <div class="panel-heading">
-      <h2>Pre-Order Alat Kesehatan &amp; Instrumen</h2>
+      <h2>Pre-Order Alat Kesehatan & Instrumen</h2>
       ${state.isAdmin ? `<button type="button" class="button small green" data-action="open-alkes-modal">+ Tambah Item Alkes</button>` : `<span>${state.alkesItems.length} Produk</span>`}
     </div>
     <div class="grid-3">
@@ -1215,7 +980,7 @@ function renderAlkesTab() {
 }
 
 // ==========================================
-// TAB 8: SERTIFIKAT & ID CARD
+// TAB 7: SERTIFIKAT & ID CARD
 // ==========================================
 function renderSertifikatTab() {
   const myCerts = state.certificates.filter(c => c.userId === state.user?.uid && !c.recalled);
@@ -1224,7 +989,7 @@ function renderSertifikatTab() {
 
   return `
     <div class="panel-heading">
-      <h2>Sertifikat Kompetensi &amp; Kartu Anggota</h2>
+      <h2>Sertifikat Kompetensi & Kartu Anggota</h2>
       <button type="button" class="button small navy" onclick="window.print()">🖨 Cetak Dokumen</button>
     </div>
 
@@ -1238,8 +1003,7 @@ function renderSertifikatTab() {
           <div class="idcard-body-vert">
             ${p.photoPath ? `<img class="idcard-photo" data-file-path="${esc(p.photoPath)}" alt="Foto">` : `<div class="idcard-photo" style="display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800">${esc(initials(p.fullName))}</div>`}
             <strong style="font-size:14px">${esc(p.fullName || 'Anggota Haura')}</strong>
-            <small class="muted">${esc(p.institution || 'Instansi Kesehatan')}</small>
-            ${p.address ? `<small class="muted" style="font-size:10.5px">${esc(p.address)}</small>` : ''}
+            <small class="muted">${esc(p.institution || 'Institusi Kesehatan')}</small>
             <span class="pill" style="margin-top:4px">${esc(p.batch || 'Angkatan Aktif')}</span>
           </div>
           <div class="idcard-foot">
@@ -1328,7 +1092,7 @@ function renderCertificatePreviewHtml(cert, cfg) {
 }
 
 // ==========================================
-// TAB 9: CELENGAN AMAL
+// TAB 8: CELENGAN AMAL
 // ==========================================
 function renderAmalTab() {
   const ch = state.settings?.charity || {};
@@ -1359,7 +1123,7 @@ function renderAmalTab() {
 }
 
 // ==========================================
-// TAB 10: KEUANGAN (ADMIN)
+// TAB 9: KEUANGAN (ADMIN)
 // ==========================================
 function renderKeuanganTab() {
   const recap = HauraFinance.calculateRecap(
@@ -1376,7 +1140,7 @@ function renderKeuanganTab() {
 
   return `
     <div class="panel-heading">
-      <h2>Manajemen Keuangan &amp; Kas</h2>
+      <h2>Manajemen Keuangan & Kas</h2>
       <div class="actions">
         <button type="button" class="button small green" data-action="open-cash-modal">+ Pembayaran Tunai</button>
         <button type="button" class="button small danger" data-action="open-expense-modal">+ Catat Pengeluaran</button>
@@ -1410,15 +1174,15 @@ function renderKeuanganTab() {
 }
 
 // ==========================================
-// TAB 11: SISTEM & AKADEMIK (ADMIN)
+// TAB 10: SISTEM & AKADEMIK (ADMIN)
 // ==========================================
 function renderSistemTab() {
   return `
     <div class="panel-heading">
-      <h2>Sistem &amp; Akademik</h2>
+      <h2>Sistem & Akademik</h2>
       <div class="actions">
         <button type="button" class="button small green" data-action="open-program-modal">+ Program Pelatihan</button>
-        <button type="button" class="button small zoom" data-action="open-webinar-modal">+ Zoom / Webinar</button>
+        <button type="button" class="button small navy" data-action="open-issue-cert-modal">+ Terbitkan Sertifikat</button>
         <button type="button" class="button small gold" data-action="open-news-modal">+ Pengumuman</button>
       </div>
     </div>
@@ -1447,13 +1211,12 @@ function renderSistemTab() {
         <div class="row spread" style="margin-bottom:8px">
           <strong>Verifikasi Akun Member (${state.users.length})</strong>
         </div>
-        <div style="max-height:360px;overflow-y:auto">
+        <div style="max-height:340px;overflow-y:auto">
           ${state.users.map(u => `
             <div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px">
               <div style="min-width:0">
                 <strong style="display:block;font-size:13px">${esc(u.fullName || u.email)}</strong>
-                <small class="muted" style="display:block">🏥 ${esc(u.institution || '-')} · ${esc(u.status || 'pending')}</small>
-                ${u.address ? `<small class="muted" style="display:block;font-size:11px">📍 ${esc(u.address)}</small>` : ''}
+                <small class="muted">${esc(u.institution || '-')} · ${esc(u.status || 'pending')}</small>
               </div>
               <div class="actions">
                 ${u.status !== 'approved' ? `<button type="button" class="button small green" data-action="approve-user" data-uid="${esc(u.id)}">Setujui</button>` : '<span class="status approved">Aktif</span>'}
@@ -1466,7 +1229,7 @@ function renderSistemTab() {
 
     <div class="card" style="margin-top:12px">
       <div class="row spread">
-        <strong>Cadangan Data &amp; Pemulihan (JSON)</strong>
+        <strong>Cadangan Data & Pemulihan (JSON)</strong>
         <div class="actions">
           <button type="button" class="button small navy" data-action="export-backup">Unduh Backup JSON</button>
         </div>
@@ -1532,9 +1295,6 @@ function renderFloatingDm() {
   `;
 }
 
-// ==========================================
-// MAIN RENDERER (SCROLL & INPUT SAFE)
-// ==========================================
 function renderApp() {
   renderAuthNav();
   const landing = document.querySelector('#landing-view');
@@ -1551,13 +1311,6 @@ function renderApp() {
     return;
   }
 
-  // Pastikan jika user me-refresh di tab admin, tidak terpental sebelum profil admin dimuat
-  if (!state.isAdmin && (state.tab === 'keuangan' || state.tab === 'sistem')) {
-    if (state.users.length > 0 && state.profile) {
-      persistActiveTab('pelatihan');
-    }
-  }
-
   const gate = HauraFinance.checkSubscriptionGate(state.profile, state.settings, B.serverNow(), state.isAdmin);
   if (gate.blocked) {
     if (landing) landing.hidden = true;
@@ -1568,7 +1321,7 @@ function renderApp() {
         <div class="panel" style="max-width:540px;margin:24px auto;text-align:center">
           <span class="eyebrow">AKTIVASI PORTAL</span>
           <h2 style="margin:10px 0 6px">${esc(gate.packageName)}</h2>
-          <p class="muted">Aktifkan akses penuh pelatihan, webinar Zoom, modul audio, dan sertifikasi digital.</p>
+          <p class="muted">Aktifkan akses penuh pelatihan, modul audio, dan sertifikasi digital.</p>
           <strong style="display:block;font-size:22px;color:var(--green);margin:10px 0">${money(gate.price)}</strong>
           <button type="button" class="button green" data-action="open-access-sub-modal">Aktivasi Akses</button>
         </div>
@@ -1583,38 +1336,20 @@ function renderApp() {
 
   renderPortalHeading();
   renderTabs();
-
   const content = document.querySelector('#portal-content');
   if (content) {
-    // Jangan timpa DOM bila pengguna sedang mengetik di dalam form di tab aktif
-    const activeEl = document.activeElement;
-    const isTypingInsideContent = activeEl && content.contains(activeEl) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName);
-
-    let nextHtml = '';
-    if (state.tab === 'pelatihan') nextHtml = renderPelatihanTab();
-    else if (state.tab === 'webinar') nextHtml = renderWebinarTab();
-    else if (state.tab === 'hailink') nextHtml = renderHaiLinkTab();
-    else if (state.tab === 'modul') nextHtml = renderModulTab();
-    else if (state.tab === 'evaluasi') nextHtml = renderEvaluasiTab();
-    else if (state.tab === 'sbar') nextHtml = renderSbarTab();
-    else if (state.tab === 'alkes') nextHtml = renderAlkesTab();
-    else if (state.tab === 'sertifikat') nextHtml = renderSertifikatTab();
-    else if (state.tab === 'amal') nextHtml = renderAmalTab();
-    else if (state.tab === 'keuangan' && state.isAdmin) nextHtml = renderKeuanganTab();
-    else if (state.tab === 'sistem' && state.isAdmin) nextHtml = renderSistemTab();
-    else nextHtml = renderPelatihanTab();
-
-    const tabChanged = lastRenderedTab !== state.tab;
-    if (!isTypingInsideContent && (tabChanged || nextHtml !== lastRenderedPortalHash)) {
-      const savedScrollY = window.scrollY;
-      content.innerHTML = nextHtml;
-      lastRenderedPortalHash = nextHtml;
-      lastRenderedTab = state.tab;
-      hydrateMedia(content);
-      if (!tabChanged && savedScrollY > 0) {
-        window.scrollTo({ top: savedScrollY, behavior: 'instant' });
-      }
-    }
+    if (state.tab === 'pelatihan') content.innerHTML = renderPelatihanTab();
+    else if (state.tab === 'hailink') content.innerHTML = renderHaiLinkTab();
+    else if (state.tab === 'modul') content.innerHTML = renderModulTab();
+    else if (state.tab === 'evaluasi') content.innerHTML = renderEvaluasiTab();
+    else if (state.tab === 'sbar') content.innerHTML = renderSbarTab();
+    else if (state.tab === 'alkes') content.innerHTML = renderAlkesTab();
+    else if (state.tab === 'sertifikat') content.innerHTML = renderSertifikatTab();
+    else if (state.tab === 'amal') content.innerHTML = renderAmalTab();
+    else if (state.tab === 'keuangan' && state.isAdmin) content.innerHTML = renderKeuanganTab();
+    else if (state.tab === 'sistem' && state.isAdmin) content.innerHTML = renderSistemTab();
+    else content.innerHTML = renderPelatihanTab();
+    hydrateMedia(content);
   }
   renderFloatingDm();
   renderYoutubeMusicPlayer();
@@ -1632,7 +1367,7 @@ function parseCompetencyLines(raw) {
 }
 
 // ==========================================
-// MODAL HANDLERS (PROGRAM, WEBINAR, BIODATA, DLL)
+// MODAL HANDLERS (PROGRAM, CUSTOM THEME, PROFIL, DLL)
 // ==========================================
 function openProgramModal(programId = '') {
   const p = programId ? state.programs.find(x => x.id === programId) : null;
@@ -1649,48 +1384,12 @@ function openProgramModal(programId = '') {
         <div class="field"><label>Biaya Total (Rp)</label><input name="totalFee" type="number" min="0" value="${esc(HauraFinance.programFee(p))}" required></div>
         <div class="field"><label>Minimal DP (Rp)</label><input name="minDownPayment" type="number" min="0" value="${esc(p ? HauraFinance.programMinDp(p) : 150000)}" required></div>
       </div>
-      <div class="field"><label>Jadwal &amp; Lokasi</label><input name="schedule" value="${esc(p?.schedule || '')}" placeholder="Sabtu–Minggu · Gedung Haura Institute / Hybrid"></div>
-      <div class="field"><label>Deskripsi Ringkas</label><textarea name="description" rows="2" placeholder="Tujuan &amp; fokus keterampilan klinis…">${esc(p?.description || '')}</textarea></div>
-      <div class="field"><label>Daftar Kompetensi (1 baris per materi: Nama Materi | JP)</label><textarea name="competenciesRaw" rows="3" placeholder="Pengkajian Luka Akut &amp; Kronis | 4&#10;Teknik Debridement &amp; Dressing | 6">${esc(compLines)}</textarea></div>
+      <div class="field"><label>Jadwal & Lokasi</label><input name="schedule" value="${esc(p?.schedule || '')}" placeholder="Sabtu–Minggu · Gedung Haura Institute / Hybrid"></div>
+      <div class="field"><label>Deskripsi Ringkas</label><textarea name="description" rows="2" placeholder="Tujuan & fokus keterampilan klinis…">${esc(p?.description || '')}</textarea></div>
+      <div class="field"><label>Daftar Kompetensi (1 baris per materi: Nama Materi | JP)</label><textarea name="competenciesRaw" rows="3" placeholder="Pengkajian Luka Akut & Kronis | 4&#10;Teknik Debridement & Dressing | 6">${esc(compLines)}</textarea></div>
       <div class="actions" style="justify-content:flex-end">
         <button type="button" class="button light" data-action="close-modal">Batal</button>
-        <button type="submit" id="btn-submit-program" class="button green">Simpan Pelatihan</button>
-      </div>
-    </form>
-  `);
-}
-
-function openWebinarModal(webinarId = '') {
-  const w = webinarId ? state.webinars.find(x => x.id === webinarId) : null;
-  openModal(w ? 'Edit Jadwal Zoom / Webinar' : 'Tambah Aktivitas Zoom / Webinar', `
-    <form id="form-save-webinar">
-      <input type="hidden" name="id" value="${esc(w?.id || '')}">
-      <div class="field"><label>Judul Webinar / Kelas Zoom</label><input name="title" value="${esc(w?.title || '')}" placeholder="Contoh: Kuliah Pakar Kegawatdaruratan Kardiovaskular" required></div>
-      <div class="grid-2">
-        <div class="field"><label>Narasumber / Pemateri</label><input name="speaker" value="${esc(w?.speaker || 'Ns. Ahmad Fudhali, S.Kep., M.Tr.Kep.')}" required></div>
-        <div class="field">
-          <label>Status Sesi</label>
-          <select name="status">
-            <option value="upcoming" ${w?.status === 'upcoming' ? 'selected' : ''}>Terjadwal (Akan Datang)</option>
-            <option value="live" ${w?.status === 'live' ? 'selected' : ''}>LIVE Sekarang</option>
-            <option value="done" ${w?.status === 'done' ? 'selected' : ''}>Selesai / Arsip</option>
-          </select>
-        </div>
-      </div>
-      <div class="grid-2">
-        <div class="field"><label>Tanggal Pelaksanaan</label><input name="date" type="date" value="${esc(w?.date || '')}" required></div>
-        <div class="field"><label>Waktu (WITA / WIB)</label><input name="time" value="${esc(w?.time || '19:30 - 21:30 WITA')}" required></div>
-      </div>
-      <div class="field"><label>Tautan Zoom Meeting (URL)</label><input name="zoomUrl" type="url" value="${esc(w?.zoomUrl || '')}" placeholder="https://us02web.zoom.us/j/..."></div>
-      <div class="grid-2">
-        <div class="field"><label>Meeting ID</label><input name="meetingId" value="${esc(w?.meetingId || '')}" placeholder="812 3456 7890"></div>
-        <div class="field"><label>Passcode</label><input name="passcode" value="${esc(w?.passcode || '')}" placeholder="HAURA2026"></div>
-      </div>
-      <div class="field"><label>Tautan Materi / Daftar Hadir (Opsional)</label><input name="materialUrl" type="url" value="${esc(w?.materialUrl || '')}" placeholder="https://..."></div>
-      <div class="field"><label>Deskripsi / Topik Bahasan</label><textarea name="description" rows="2" placeholder="Ringkasan materi webinar…">${esc(w?.description || '')}</textarea></div>
-      <div class="actions" style="justify-content:flex-end">
-        <button type="button" class="button light" data-action="close-modal">Batal</button>
-        <button type="submit" class="button zoom">Simpan Jadwal Zoom</button>
+        <button type="submit" class="button green">Simpan Program</button>
       </div>
     </form>
   `);
@@ -1751,17 +1450,16 @@ function openCustomThemeModal() {
 
 function openProfileModal() {
   const p = state.profile || {};
-  openModal('Biodata Lengkap, Alamat & Foto Akun', `
+  openModal('Profil & Foto Akun', `
     <form id="form-save-profile">
-      <div class="field"><label>Nama Lengkap &amp; Gelar</label><input name="fullName" value="${esc(p.fullName || '')}" placeholder="Ns. Nama Lengkap, S.Kep." required></div>
+      <div class="field"><label>Nama Lengkap & Gelar</label><input name="fullName" value="${esc(p.fullName || '')}" required></div>
       <div class="grid-2">
         <div class="field"><label>Nomor WhatsApp</label><input name="phone" value="${esc(p.phone || '')}" placeholder="081234567890" required></div>
-        <div class="field"><label>Angkatan / Batch</label><input name="batch" value="${esc(p.batch || '')}" placeholder="Angkatan 7"></div>
+        <div class="field"><label>Angkatan / Batch</label><input name="batch" value="${esc(p.batch || '')}"></div>
       </div>
-      <div class="field"><label>Instansi Asal (Rumah Sakit / Kampus / Puskesmas)</label><input name="institution" value="${esc(p.institution || '')}" placeholder="Contoh: RSUD Provinsi NTB / UNIQHBA" required></div>
-      <div class="field"><label>Alamat Lengkap / Domisili</label><textarea name="address" rows="2" placeholder="Dusun/Jalan, Desa/Kelurahan, Kecamatan, Kabupaten/Kota" required>${esc(p.address || '')}</textarea></div>
+      <div class="field"><label>Institusi / RS / Kampus</label><input name="institution" value="${esc(p.institution || '')}" required></div>
       <div class="field"><label>Foto Profil (Opsional)</label><input type="file" name="photo" accept="image/*"></div>
-      <button type="submit" class="button green" style="width:100%">Simpan Biodata</button>
+      <button type="submit" class="button green" style="width:100%">Simpan Profil</button>
     </form>
   `);
 }
@@ -1810,36 +1508,14 @@ document.addEventListener('click', async e => {
       const m = document.querySelector('#account-menu');
       if (m) m.hidden = !m.hidden;
     } else if (action === 'switch-tab') {
-      persistActiveTab(btn.dataset.tab);
-      scheduleRender(true);
+      state.tab = btn.dataset.tab;
+      renderApp();
     } else if (action === 'quick-books') {
       if (!state.user) return B.login();
-      persistActiveTab('modul');
-      scheduleRender(true);
-    } else if (action === 'quick-webinar') {
-      if (!state.user) return B.login();
-      persistActiveTab('webinar');
-      scheduleRender(true);
+      state.tab = 'modul'; renderApp();
     } else if (action === 'quick-consult') {
       if (!state.user) return B.login();
-      persistActiveTab('sbar');
-      scheduleRender(true);
-    } else if (action === 'verify-receipt-modal') {
-      openModal('Verifikasi Kuitansi Elektronik', `
-        <form id="form-verify-receipt">
-          <div class="field"><label>Nomor Kuitansi</label><input name="receiptNumber" placeholder="Contoh: KWT-2026-0001" required></div>
-          <button type="submit" class="button green" style="width:100%">Cek Keaslian Kuitansi</button>
-        </form>
-        <div id="verify-receipt-result" style="margin-top:10px"></div>
-      `);
-    } else if (action === 'verify-cert-modal') {
-      openModal('Verifikasi Sertifikat Kompetensi', `
-        <form id="form-verify-cert">
-          <div class="field"><label>Nomor Sertifikat</label><input name="certNumber" placeholder="Masukkan nomor sertifikat…" required></div>
-          <button type="submit" class="button navy" style="width:100%">Verifikasi Sertifikat</button>
-        </form>
-        <div id="verify-cert-result" style="margin-top:10px"></div>
-      `);
+      state.tab = 'sbar'; renderApp();
     } else if (action === 'open-ytm-player') {
       state.ytmOpen = true;
       state.ytmMinimized = false;
@@ -1854,17 +1530,12 @@ document.addEventListener('click', async e => {
       state.ytmOpen = false;
       renderYoutubeMusicPlayer();
     } else if (action === 'ytm-play-track') {
-      if (btn.dataset.id === '__SEARCH__') {
-        state.ytmSearchMode = 'search';
-      } else {
-        state.ytmSearchMode = 'video';
-        state.ytmCurrentId = btn.dataset.id;
-      }
+      state.ytmCurrentId = btn.dataset.id;
       state.ytmCurrentTitle = btn.dataset.title || 'YouTube Music';
       renderYoutubeMusicPlayer();
     } else if (action === 'toggle-social-panel') {
       state.socialEmbedPlatform = btn.dataset.platform || '';
-      scheduleRender(true);
+      renderApp();
     } else if (action === 'wa-fill-tpl') {
       state.waMessageInput = btn.dataset.tpl || '';
       const area = document.querySelector('#wa-message-field');
@@ -1885,40 +1556,17 @@ document.addEventListener('click', async e => {
       renderFloatingDm();
       B.markDirectRead(state.dmPeerUid);
     } else if (action === 'dm-minimize') {
-      state.dmMinimized = true;
-      renderFloatingDm();
+      state.dmMinimized = true; renderFloatingDm();
     } else if (action === 'dm-expand') {
-      state.dmMinimized = false;
-      renderFloatingDm();
+      state.dmMinimized = false; renderFloatingDm();
     } else if (action === 'close-dm') {
-      state.dmOpen = false;
-      renderFloatingDm();
+      state.dmOpen = false; renderFloatingDm();
     } else if (action === 'open-program-modal') {
       openProgramModal(btn.dataset.id || '');
     } else if (action === 'delete-program') {
       if (!confirm('Hapus program pelatihan ini?')) return;
-      const progId = btn.dataset.id;
-      removeLocalItemBackup(PROGRAMS_BACKUP_KEY, progId);
-      await withBusy('Menghapus program…', () => B.deleteDoc(B.doc('programs', progId)));
-      state.programs = state.programs.filter(x => x.id !== progId);
-      scheduleRender(true);
+      await withBusy('Menghapus program…', () => B.deleteDoc(B.doc('programs', btn.dataset.id)));
       showToast('Program dihapus.');
-    } else if (action === 'open-webinar-modal') {
-      openWebinarModal(btn.dataset.id || '');
-    } else if (action === 'delete-webinar') {
-      if (!confirm('Hapus jadwal Zoom / Webinar ini?')) return;
-      const webId = btn.dataset.id;
-      removeLocalItemBackup(WEBINARS_BACKUP_KEY, webId);
-      await withBusy('Menghapus jadwal…', () => B.deleteDoc(B.doc('webinars', webId)));
-      state.webinars = state.webinars.filter(x => x.id !== webId);
-      scheduleRender(true);
-      showToast('Jadwal webinar dihapus.');
-    } else if (action === 'copy-zoom-info') {
-      const w = state.webinars.find(x => x.id === btn.dataset.id);
-      if (!w) return;
-      const info = `${w.title}\nMeeting ID: ${w.meetingId || '-'}\nPasscode: ${w.passcode || '-'}\nLink: ${w.zoomUrl || '-'}`;
-      await navigator.clipboard?.writeText(info);
-      showToast('Meeting ID & Passcode berhasil disalin.');
     } else if (action === 'open-enroll-modal') {
       openEnrollModal(btn.dataset.id);
     } else if (action === 'open-theme-modal') {
@@ -1936,7 +1584,7 @@ document.addEventListener('click', async e => {
       const uid = state.user?.uid || '';
       try { localStorage.setItem(themeStorageKey(uid), JSON.stringify(state.customTheme)); } catch {}
       if (uid) B.setDoc(B.doc('users', uid), { uiTheme: state.customTheme }, { merge: true }).catch(() => {});
-      scheduleRender(true);
+      renderApp();
     } else if (action === 'open-profile-modal') {
       openProfileModal();
     } else if (action === 'toggle-like') {
@@ -1945,21 +1593,11 @@ document.addEventListener('click', async e => {
       await withBusy('Menghapus…', () => B.deleteCommunityContent({ mode: 'single', postId: btn.dataset.id }));
       showToast('Kiriman dihapus.');
     } else if (action === 'open-story-modal') {
-      openModal('Buat Story 24 Jam (Terintegrasi WA & FB)', `
+      openModal('Buat Story 24 Jam', `
         <form id="form-create-story">
           <div class="field"><label>Teks Story</label><textarea name="text" rows="2" placeholder="Bagikan aktivitas klinis hari ini…" required></textarea></div>
           <div class="field"><label>Foto (Opsional)</label><input type="file" name="photo" accept="image/*"></div>
-          <div class="story-share-options">
-            <label class="share-check-pill">
-              <input type="checkbox" name="autoShareWa" checked>
-              <span>📱 Otomatis Kirim ke WhatsApp</span>
-            </label>
-            <label class="share-check-pill">
-              <input type="checkbox" name="autoShareFb" checked>
-              <span>🌐 Otomatis Kirim ke Facebook</span>
-            </label>
-          </div>
-          <button type="submit" class="button gold" style="width:100%">Terbitkan Story &amp; Bagikan</button>
+          <button type="submit" class="button gold" style="width:100%">Terbitkan Story</button>
         </form>
       `);
     } else if (action === 'view-story') {
@@ -1968,52 +1606,16 @@ document.addEventListener('click', async e => {
         openModal(st.authorName || 'Story', `
           ${st.imagePath ? `<img data-file-path="${esc(st.imagePath)}" style="width:100%;max-height:380px;object-fit:contain;border-radius:10px;margin-bottom:10px">` : ''}
           <p style="font-size:15px">${esc(st.text || '')}</p>
-          <div class="actions" style="margin-top:12px">
-            <button type="button" class="button small green" data-action="reshare-story-wa" data-id="${esc(st.id)}">📱 Kirim ke WA</button>
-            <button type="button" class="button small navy" data-action="reshare-story-fb" data-id="${esc(st.id)}">🌐 Bagikan ke FB</button>
-          </div>
         `);
       }
-    } else if (action === 'reshare-story-wa') {
-      const st = state.communityPosts.find(x => x.id === btn.dataset.id);
-      if (st) shareStoryToSocials(st.text || '', true, false);
-    } else if (action === 'reshare-story-fb') {
-      const st = state.communityPosts.find(x => x.id === btn.dataset.id);
-      if (st) shareStoryToSocials(st.text || '', false, true);
     } else if (action === 'open-ebook-reader') {
       const book = state.ebooks.find(b => b.id === btn.dataset.id);
       if (!book) return;
       const html = await withBusy('Memuat modul…', () => B.readHtmlFile(book.htmlPath));
       if (!html) return showToast('Berkas modul tidak ditemukan.');
-      const frame = document.querySelector('#ebook-reader-frame');
-      const tocDrawer = document.querySelector('#ebook-toc-drawer');
-      if (tocDrawer) tocDrawer.hidden = true;
       document.querySelector('#ebook-reader-title').textContent = book.title;
-      frame.onload = () => buildEbookTocDrawer(frame);
-      frame.srcdoc = injectSmartTocBridgeIntoHtml(html);
+      document.querySelector('#ebook-reader-frame').srcdoc = html;
       document.querySelector('#ebook-reader').style.display = 'flex';
-    } else if (action === 'ebook-toc-toggle') {
-      const tocDrawer = document.querySelector('#ebook-toc-drawer');
-      const frame = document.querySelector('#ebook-reader-frame');
-      if (tocDrawer) {
-        if (tocDrawer.hidden) buildEbookTocDrawer(frame);
-        tocDrawer.hidden = !tocDrawer.hidden;
-      }
-    } else if (action === 'ebook-jump-toc') {
-      const frame = document.querySelector('#ebook-reader-frame');
-      const tocDrawer = document.querySelector('#ebook-toc-drawer');
-      const targetEl = frame?.contentDocument?.getElementById(btn.dataset.target);
-      if (targetEl) {
-        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-      if (tocDrawer) tocDrawer.hidden = true;
-    } else if (action === 'toggle-fullscreen-ebook') {
-      const reader = document.querySelector('#ebook-reader');
-      if (!document.fullscreenElement && reader?.requestFullscreen) {
-        await reader.requestFullscreen().catch(() => {});
-      } else if (document.exitFullscreen) {
-        await document.exitFullscreen().catch(() => {});
-      }
     } else if (action === 'close-ebook') {
       window.speechSynthesis?.cancel();
       document.querySelector('#ebook-reader').style.display = 'none';
@@ -2090,17 +1692,11 @@ document.addEventListener('submit', async e => {
     if (form.id === 'form-ytm-search') {
       await searchYoutubeMusic(fd.get('q'));
     } else if (form.id === 'form-save-program') {
-      const submitBtn = form.querySelector('#btn-submit-program');
-      if (submitBtn) submitBtn.disabled = true;
-
-      const existingId = String(fd.get('id') || '').trim();
-      const progId = existingId || ('PRG-' + crypto.randomUUID().slice(0, 12));
+      const id = String(fd.get('id') || '').trim();
       const fee = Math.max(0, Number(fd.get('totalFee') || 0));
       const rawDp = Math.max(0, Number(fd.get('minDownPayment') || 0));
       const minDp = fee === 0 ? 0 : Math.min(rawDp, fee);
-
       const payload = {
-        id: progId,
         title: String(fd.get('title') || '').trim(),
         category: String(fd.get('category') || 'Workshop Klinis').trim(),
         jp: Math.max(1, Number(fd.get('jp') || 16)),
@@ -2113,54 +1709,21 @@ document.addEventListener('submit', async e => {
         active: true,
         updatedAt: new Date().toISOString()
       };
-
-      // Simpan langsung ke cadangan lokal + state agar 100% muncul dan permanen
-      saveLocalItemBackup(PROGRAMS_BACKUP_KEY, payload);
-      state.programs = mergeWithLocalBackup(state.programs, PROGRAMS_BACKUP_KEY);
-
       const res = await withBusy('Menyimpan pelatihan…', () =>
-        B.setDoc(B.doc('programs', progId), payload, { merge: true })
+        id ? B.setDoc(B.doc('programs', id), payload, { merge: true }) : B.addDoc(B.col('programs'), payload)
       );
-
       closeModal();
-      scheduleRender(true);
+      renderApp();
       showToast(res?.queued
-        ? 'Pelatihan tersimpan di perangkat & akan otomatis disinkronkan ke server.'
+        ? 'Program tersimpan di perangkat & akan otomatis disinkronkan saat koneksi stabil.'
         : 'Program pelatihan berhasil disimpan.');
-    } else if (form.id === 'form-save-webinar') {
-      const existingId = String(fd.get('id') || '').trim();
-      const webId = existingId || ('WEB-' + crypto.randomUUID().slice(0, 12));
-      const payload = {
-        id: webId,
-        title: String(fd.get('title') || '').trim(),
-        speaker: String(fd.get('speaker') || '').trim(),
-        status: String(fd.get('status') || 'upcoming'),
-        date: String(fd.get('date') || '').trim(),
-        time: String(fd.get('time') || '').trim(),
-        zoomUrl: String(fd.get('zoomUrl') || '').trim(),
-        meetingId: String(fd.get('meetingId') || '').trim(),
-        passcode: String(fd.get('passcode') || '').trim(),
-        materialUrl: String(fd.get('materialUrl') || '').trim(),
-        description: String(fd.get('description') || '').trim(),
-        updatedAt: new Date().toISOString()
-      };
-
-      saveLocalItemBackup(WEBINARS_BACKUP_KEY, payload);
-      state.webinars = mergeWithLocalBackup(state.webinars, WEBINARS_BACKUP_KEY);
-
-      await withBusy('Menyimpan jadwal Zoom…', () =>
-        B.setDoc(B.doc('webinars', webId), payload, { merge: true })
-      );
-      closeModal();
-      scheduleRender(true);
-      showToast('Jadwal Zoom / Webinar berhasil disimpan.');
     } else if (form.id === 'form-save-theme') {
       const nextTheme = {
         label: 'Custom Akun',
         primary: fd.get('primary') || '#082740',
         accent: fd.get('accent') || '#087b4b',
         gold: fd.get('gold') || '#c6a44e',
-        bg: state.customTheme.bg || '#f4f7fa',
+        bg: state.customTheme.bg || '#f1f5f9',
         card: state.customTheme.card || '#ffffff',
         font: fd.get('font') || 'sans',
         density: fd.get('density') || 'comfortable',
@@ -2177,7 +1740,7 @@ document.addEventListener('submit', async e => {
         );
       }
       closeModal();
-      scheduleRender(true);
+      renderApp();
       showToast('Tampilan unik akun Anda disimpan.');
     } else if (form.id === 'form-save-profile') {
       const uid = state.user?.uid;
@@ -2187,17 +1750,15 @@ document.addEventListener('submit', async e => {
       if (photoFile && photoFile.size > 0) {
         photoPath = await withBusy('Mengunggah foto…', () => B.uploadFile(`profiles/${uid}_${Date.now()}.webp`, photoFile));
       }
-      await withBusy('Menyimpan biodata…', () => B.setDoc(B.doc('users', uid), {
-        fullName: String(fd.get('fullName') || '').trim(),
-        phone: String(fd.get('phone') || '').trim(),
-        batch: String(fd.get('batch') || '').trim(),
-        institution: String(fd.get('institution') || '').trim(),
-        address: String(fd.get('address') || '').trim(),
+      await withBusy('Menyimpan profil…', () => B.setDoc(B.doc('users', uid), {
+        fullName: fd.get('fullName'),
+        phone: fd.get('phone'),
+        batch: fd.get('batch'),
+        institution: fd.get('institution'),
         photoPath
       }, { merge: true }));
       closeModal();
-      scheduleRender(true);
-      showToast('Biodata, alamat & instansi asal berhasil diperbarui.');
+      showToast('Profil diperbarui.');
     } else if (form.id === 'form-enroll-program') {
       const programId = fd.get('programId');
       const amount = Number(fd.get('amount') || 0);
@@ -2227,10 +1788,6 @@ document.addEventListener('submit', async e => {
       form.reset();
       showToast('Kiriman diterbitkan.');
     } else if (form.id === 'form-create-story') {
-      const storyText = String(fd.get('text') || '').trim();
-      const autoShareWa = fd.get('autoShareWa') === 'on';
-      const autoShareFb = fd.get('autoShareFb') === 'on';
-
       let imagePath = '';
       const file = fd.get('photo');
       if (file && file.size > 0) {
@@ -2238,16 +1795,13 @@ document.addEventListener('submit', async e => {
       }
       await withBusy('Menerbitkan story…', () => B.createCommunityPost({
         kind: 'story',
-        text: storyText,
+        text: fd.get('text'),
         imagePath,
         authorName: state.profile?.fullName || 'Sejawat',
         authorPhotoPath: state.profile?.photoPath || ''
       }));
       closeModal();
-      showToast('Story diterbitkan & otomatis diteruskan ke WhatsApp / Facebook.');
-      if (autoShareWa || autoShareFb) {
-        shareStoryToSocials(storyText, autoShareWa, autoShareFb);
-      }
+      showToast('Story aktif selama 24 jam.');
     } else if (form.classList.contains('form-post-comment')) {
       const postId = form.dataset.id;
       await B.commentPost(postId, fd.get('comment'), {
@@ -2283,24 +1837,6 @@ document.addEventListener('submit', async e => {
       }));
       closeModal();
       showToast('Terima kasih atas donasi Anda.');
-    } else if (form.id === 'form-verify-receipt') {
-      const no = String(fd.get('receiptNumber') || '').trim();
-      const box = document.querySelector('#verify-receipt-result');
-      const res = await withBusy('Memeriksa kuitansi…', () => B.verifyReceipt(no));
-      if (box) {
-        box.innerHTML = res?.valid
-          ? `<div class="card" style="border-color:var(--green)"><span class="status approved">KUITANSI SAH</span><div style="margin-top:6px"><b>Peserta:</b> ${esc(res.participantName)}<br><b>Nominal:</b> ${money(res.amount)}</div></div>`
-          : `<div class="card" style="border-color:var(--danger)"><span class="status rejected">Tidak Ditemukan</span></div>`;
-      }
-    } else if (form.id === 'form-verify-cert') {
-      const no = String(fd.get('certNumber') || '').trim().toUpperCase();
-      const found = state.certificates.find(c => String(c.certificateNumber || '').toUpperCase() === no && !c.recalled);
-      const box = document.querySelector('#verify-cert-result');
-      if (box) {
-        box.innerHTML = found
-          ? `<div class="card" style="border-color:var(--green)"><span class="status approved">SERTIFIKAT TERVERIFIKASI</span><div style="margin-top:6px"><b>Nama:</b> ${esc(found.participantName)}<br><b>Program:</b> ${esc(found.programTitle)} (${esc(found.jp || 16)} JP)</div></div>`
-          : `<div class="card" style="border-color:var(--danger)"><span class="status rejected">Nomor Sertifikat Tidak Valid</span></div>`;
-      }
     }
   } catch (err) {
     showToast(B.errorMessage(err), 4200);
@@ -2315,25 +1851,19 @@ function bindCollections() {
   state.unsubs = [
     B.onSnapshot(B.doc('settings', 'public'), snap => {
       state.settings = snap.data() || {};
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('programs'), snap => {
-      const serverProgs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      state.programs = mergeWithLocalBackup(serverProgs, PROGRAMS_BACKUP_KEY);
-      scheduleRender();
-    }),
-    B.onSnapshot(B.col('webinars'), snap => {
-      const serverWebs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      state.webinars = mergeWithLocalBackup(serverWebs, WEBINARS_BACKUP_KEY);
-      scheduleRender();
+      state.programs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderApp();
     }),
     B.onSnapshot(B.col('news'), snap => {
       state.news = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('enrollments'), snap => {
       state.enrollments = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('users'), snap => {
       state.users = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -2345,51 +1875,51 @@ function bindCollections() {
           applyCustomTheme(state.customTheme);
         }
       }
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('evaluations'), snap => {
       state.evaluations = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('submissions'), snap => {
       state.submissions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('ebooks'), snap => {
       state.ebooks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('certificates'), snap => {
       state.certificates = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('communityPosts'), snap => {
       state.communityPosts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('directMessages'), snap => {
       state.directMessages = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('donations'), snap => {
       state.donations = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('chatPayments'), snap => {
       state.chatPayments = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('alkesItems'), snap => {
       state.alkesItems = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('alkesOrders'), snap => {
       state.alkesOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     }),
     B.onSnapshot(B.col('expenses'), snap => {
       state.expenses = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      scheduleRender();
+      renderApp();
     })
   ];
 }
@@ -2397,11 +1927,10 @@ function bindCollections() {
 applyCustomTheme(state.customTheme);
 B.onAuth(user => {
   state.user = user;
-  state.authResolved = true;
   state.profile = user ? (state.users.find(u => u.id === user.uid) || null) : null;
   state.isAdmin = computeIsAdmin();
   state.customTheme = loadCustomTheme(user?.uid || '', state.profile?.uiTheme || null);
   applyCustomTheme(state.customTheme);
-  scheduleRender(true);
+  renderApp();
 });
 bindCollections();
