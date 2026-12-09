@@ -1,5 +1,5 @@
 // HAURA INSTITUTE v6.4.0 — Service Worker (Offline-First + Instant Cache Refresh + External API Bypass)
-const VERSION = 'haura-v6.4.0';
+const VERSION = 'haura-v6.4.1';
 
 const CORE_ASSETS = [
   './',
